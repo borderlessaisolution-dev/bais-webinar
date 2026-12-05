@@ -14,7 +14,22 @@ export async function GET() {
       checks[t] = error ? `❌ ${error.message}` : "✅";
     }
   }
+  // Supabase key 种类：要用 service_role / secret，不能用 anon / publishable
+  const k = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  let keyType = "❌ 没设";
+  if (k.startsWith("sb_secret_")) keyType = "✅ secret key";
+  else if (k.startsWith("sb_publishable_")) keyType = "❌ 这是 publishable key，请换成 secret key";
+  else if (k.split(".").length === 3) {
+    try {
+      const role = JSON.parse(Buffer.from(k.split(".")[1], "base64url").toString()).role;
+      keyType = role === "service_role" ? "✅ service_role" : `❌ 这是 ${role} key，请换成 service_role`;
+    } catch {
+      keyType = "？无法辨认";
+    }
+  }
   return NextResponse.json({
+    supabaseKey: keyType,
+    metaPixel: process.env.NEXT_PUBLIC_META_PIXEL_ID ? "✅" : "未设定",
     env: {
       NEXT_PUBLIC_LIVEKIT_URL: process.env.NEXT_PUBLIC_LIVEKIT_URL ?? "❌ 没设",
       LIVEKIT_API_KEY: env("LIVEKIT_API_KEY"),

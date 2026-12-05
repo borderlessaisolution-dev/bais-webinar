@@ -40,6 +40,30 @@ npm install
 npm run dev
 ```
 
+## 蓝丝带 Preview Class 001 改版（2026-12）
+
+- 紫色品牌视觉、电脑 / 手机各自的海报（`public/posters/`，原比例不裁切）
+- 两晚课程（26/12 产后修复、27/12 女性生殖健康，每晚 8:30–9:30 PM），倒数到第一晚，第一晚结束后自动换第二晚
+- 报名表：职业、兴趣（多选）、参加哪一晚、个资同意 + `/privacy` 隐私政策
+- 报名成功 → 加入【蓝丝带】Preview Class 001 子群组；WhatsApp 咨询（019 390 7381）跟报名分开
+- 来源追踪：UTM / fbclid / 来源网站 → 后台显示 Facebook Ads、Instagram Ads、Organic、WhatsApp…
+- Meta Pixel：PageView + Lead（eventID = 报名编号，同一人不重复计算；不传任何个人或课程选择资料）
+- 老师控制台「👥 名单」：职业、兴趣、参加日期、来源、每晚出席、正式课付款状态，可下载 CSV（Excel 可开）
+- 老师控制台「📄 页面内容」：标题、两晚日期时间、课程流程、卡片、导师资料都能直接改
+
+### 上线步骤
+1. Supabase → SQL Editor 跑 `supabase/003_preview_class.sql`（只新增栏位，不删资料）。
+2. Vercel 环境变量加 `NEXT_PUBLIC_META_PIXEL_ID`、`NEXT_PUBLIC_GROUP_LINK_LANSIDAI` → Redeploy。
+3. 打开 `/api/health` 确认全部 ✅（包括 `supabaseKey` 要是 secret / service_role）。
+4. Meta 广告的「网址参数（URL parameters）」填：
+   `utm_source={{site_source_name}}&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.name}}`
+   （fb = Facebook、ig = Instagram，后台会自动分开）。自然贴文可用 `?utm_source=fb` / `?utm_source=ig`，WhatsApp 用 `?utm_source=whatsapp`。
+
+### 开新的一期（002）
+在 `src/lib/config.ts` 复制一份 `lansidai` 改名 `lansidai-002`，改期数、日期、群组链接；
+再把 `ALIASES` 加上 `lansidai: "lansidai-002"`、`"lansidai-001": "lansidai"`。
+公开网址 `/w/lansidai` 就会换到 002，001 的名单可用 `/host/lansidai-001` 查看，不会被覆盖。
+
 ## 第 2 阶段：正式课报名 + 付款
 
 流程：老师按「🎓 开放正式课程报名」→ 所有学员弹出报名卡 → 选上课日期（显示剩几位）→ 付款 → 成功页 + 加到日历。

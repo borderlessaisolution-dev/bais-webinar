@@ -10,9 +10,9 @@ import {
   useRoomContext,
 } from "@livekit/components-react";
 import { ConnectionState, RoomEvent } from "livekit-client";
-import type { WebinarConfig } from "@/lib/config";
+import { scheduleStatus, type Content, type WebinarConfig } from "@/lib/config";
 import type { ChatMsg, LiveState } from "@/lib/types";
-import { api, dec, enc, fmtDate, loadPass, money, savePass } from "@/lib/client";
+import { api, dec, dmy, enc, loadPass, money, savePass, timeRange, useNowMs } from "@/lib/client";
 import {
   ChatInput,
   ChatList,
@@ -29,12 +29,13 @@ import {
 type Conn = { token: string; url: string; name: string; id: string; pass: string };
 type MyAnswer = { choice: number; points: number; correct: boolean | null; pending?: boolean };
 
-export default function Classroom({ w }: { w: WebinarConfig }) {
+export default function Classroom({ w, c }: { w: WebinarConfig; c: Content }) {
   const [conn, setConn] = useState<Conn | null>(null);
   const [checking, setChecking] = useState(true);
   const [contact, setContact] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const now = useNowMs();
 
   const join = useCallback(
     async (body: { pass?: string; contact?: string }) => {
@@ -61,15 +62,24 @@ export default function Classroom({ w }: { w: WebinarConfig }) {
   }, [w.slug, join]);
 
   if (!conn) {
-    const when = fmtDate(w.startAt);
+    const st = now === null ? null : scheduleStatus(c.days, now);
     return (
-      <main className="grid min-h-dvh place-items-center bg-ink p-5 text-white">
+      <main className="grid min-h-dvh place-items-center bg-gradient-to-b from-ink to-plum p-5 text-white">
         <div className="w-full max-w-sm">
-          <p className="text-xs font-semibold tracking-wider text-white/60">{w.brand}</p>
-          <h1 className="mt-1 text-2xl font-bold">🔴 {w.title}</h1>
-          <p className="mt-1 text-sm text-white/70">
-            {when.date} · {when.time}
-          </p>
+          <p className="text-xs font-semibold tracking-wider text-gold-light">{c.eventName}</p>
+          <h1 className="mt-1 text-2xl font-bold">🔴 {c.titleLines.join("")}</h1>
+          <div className="mt-3 space-y-1.5">
+            {c.days.map((d) => (
+              <p
+                key={d.key}
+                className={`flex items-center gap-2 text-sm ${st && st.day.key === d.key && st.phase !== "ended" ? "text-white" : "text-white/60"}`}
+              >
+                <span className="shrink-0 whitespace-nowrap rounded bg-white/15 px-1.5 py-0.5 text-[11px] font-bold">{d.label}</span>
+                {dmy(d.start, false)} {timeRange(d.start, d.end)} · {d.theme}
+                {st?.phase === "live" && st.day.key === d.key && <span className="text-red-300">● 直播中</span>}
+              </p>
+            ))}
+          </div>
           {checking ? (
             <p className="mt-8 text-white/70">正在进入教室…</p>
           ) : (
@@ -124,13 +134,14 @@ export default function Classroom({ w }: { w: WebinarConfig }) {
       options={{ adaptiveStream: true }}
       className="h-dvh"
     >
-      <Room w={w} me={conn} />
+      <Room w={w} c={c} me={conn} />
       <RoomAudioRenderer />
     </LiveKitRoom>
   );
 }
 
-function Room({ w, me }: { w: WebinarConfig; me: Conn }) {
+function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
+  const nowMs = useNowMs();
   const room = useRoomContext();
   const connState = useConnectionState();
   const { canPlayAudio, startAudio } = useAudioPlayback(room);
@@ -276,8 +287,15 @@ function Room({ w, me }: { w: WebinarConfig; me: Conn }) {
       {/* Header */}
       <header className="flex items-center gap-2 bg-ink px-3 py-2 text-white md:col-span-2">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[11px] text-white/60">{w.brand}</p>
-          <p className="truncate text-sm font-semibold">{w.title}</p>
+          <p className="truncate text-[11px] text-white/60">{c.eventName}</p>
+          <p className="truncate text-sm font-semibold">
+            {nowMs === null
+              ? c.titleLines.join("")
+              : (() => {
+                  const st = scheduleStatus(c.days, nowMs);
+                  return `${st.day.label} · ${st.day.theme}`;
+                })()}
+          </p>
         </div>
         <span className="flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-xs font-bold">
           <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" /> LIVE

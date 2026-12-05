@@ -110,7 +110,7 @@ export default function Done({ w }: { w: WebinarConfig }) {
               📅 加到日历
             </a>
           )}
-          <a href={w.communityLink} className="mt-2 block rounded-xl bg-[#25D366] py-3.5 text-center font-bold text-white">
+          <a href={`https://wa.me/${w.consultPhone}`} target="_blank" rel="noreferrer" className="mt-2 block rounded-xl bg-[#25D366] py-3.5 text-center font-bold text-white">
             💬 有问题？WhatsApp 我们
           </a>
         </div>

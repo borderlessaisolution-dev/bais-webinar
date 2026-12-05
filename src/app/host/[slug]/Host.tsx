@@ -8,9 +8,10 @@ import {
   useRoomContext,
 } from "@livekit/components-react";
 import { RoomEvent } from "livekit-client";
-import type { WebinarConfig } from "@/lib/config";
+import { scheduleStatus, type Content, type WebinarConfig } from "@/lib/config";
 import type { Activity, ChatMsg, LiveState, Order, Registration, SessionAvail } from "@/lib/types";
-import { api, dec, enc, fmtDate, money } from "@/lib/client";
+import { api, dec, enc, fmtDate, fromLocalInput, money, toLocalInput, useNowMs } from "@/lib/client";
+import { ICON_NAMES } from "@/components/icons";
 import {
   ChatInput,
   ChatList,
@@ -26,7 +27,7 @@ import {
 
 const KEY = "bais-host-key";
 
-export default function Host({ w }: { w: WebinarConfig }) {
+export default function Host({ w, c }: { w: WebinarConfig; c: Content }) {
   const [hostKey, setHostKey] = useState("");
   const [input, setInput] = useState("");
   const [conn, setConn] = useState<{ token: string; url: string } | null>(null);
@@ -64,7 +65,7 @@ export default function Host({ w }: { w: WebinarConfig }) {
           className="w-full max-w-sm rounded-2xl bg-white p-6"
         >
           <p className="text-xs font-semibold text-slate-400">BAIS Webinar</p>
-          <h1 className="text-xl font-bold">老师控制台 · {w.title}</h1>
+          <h1 className="text-xl font-bold">老师控制台 · {c.eventName}</h1>
           <input
             type="password"
             value={input}
@@ -80,12 +81,13 @@ export default function Host({ w }: { w: WebinarConfig }) {
 
   return (
     <LiveKitRoom serverUrl={conn.url} token={conn.token} connect audio={false} video={false} className="min-h-dvh">
-      <HostRoom w={w} hostKey={hostKey} />
+      <HostRoom w={w} c={c} hostKey={hostKey} />
     </LiveKitRoom>
   );
 }
 
-function HostRoom({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
+function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: string }) {
+  const nowMs = useNowMs();
   const room = useRoomContext();
   const { localParticipant, isCameraEnabled, isMicrophoneEnabled, isScreenShareEnabled } = useLocalParticipant();
   const [state, setState] = useState<LiveState>({ kind: "idle", v: 0 });
@@ -93,7 +95,7 @@ function HostRoom({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
   const [hostCounts, setHostCounts] = useState<number[] | null>(null);
   const [acts, setActs] = useState<Activity[]>([]);
   const [lastId, setLastId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"ctrl" | "bank" | "sales" | "regs">("ctrl");
+  const [tab, setTab] = useState<"ctrl" | "bank" | "sales" | "regs" | "content">("ctrl");
   const [offer, setOffer] = useState({ open: false, v: 0 });
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [count, setCount] = useState(0);
@@ -245,7 +247,13 @@ function HostRoom({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
       {/* 左：画面 + 聊天 */}
       <section className="flex flex-col bg-ink lg:min-h-0">
         <div className="flex items-center gap-2 px-4 py-2 text-white">
-          <p className="flex-1 truncate font-semibold">🎙 老师控制台 · {w.title}</p>
+          <p className="flex-1 truncate font-semibold">
+            🎙 {w.cohort} ·{" "}
+            {nowMs !== null && (() => {
+              const st = scheduleStatus(c.days, nowMs);
+              return st.phase === "ended" ? "课程已结束" : `${st.day.label} ${st.day.theme}${st.phase === "live" ? "（直播时间）" : ""}`;
+            })()}
+          </p>
           <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {count} 人在线</span>
         </div>
         <div className="relative">
@@ -282,6 +290,7 @@ function HostRoom({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
               ["bank", `📝 题库（${acts.length}）`],
               ["sales", "💰 课程报名"],
               ["regs", "👥 名单"],
+              ["content", "📄 页面内容"],
             ] as const
           ).map(([k, l]) => (
             <button
@@ -313,6 +322,7 @@ function HostRoom({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
           {tab === "sales" && <Sales w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />}
           {tab === "bank" && <Bank w={w} hostKey={hostKey} acts={acts} reload={loadActs} act={act} goCtrl={() => setTab("ctrl")} />}
           {tab === "regs" && <Regs w={w} hostKey={hostKey} />}
+          {tab === "content" && <ContentEditor w={w} hostKey={hostKey} />}
         </div>
       </section>
     </div>
@@ -617,61 +627,331 @@ function Bank({
   );
 }
 
+type RegRow = Registration & {
+  attend_label: string;
+  order_status: string;
+  order_code: string | null;
+  interests: string[];
+  attendance: Record<string, string>;
+};
+type RegData = {
+  cohort: string;
+  total: number;
+  joined: number;
+  paid: number;
+  attended: [string, number][];
+  byDay: [string, number][];
+  bySource: [string, number][];
+  byOccupation: [string, number][];
+  days: { key: string; label: string }[];
+  rows: RegRow[];
+};
+
+function Box({ title, items }: { title: string; items: [string, number][] }) {
+  return (
+    <div className="rounded-2xl bg-white p-3 shadow-sm">
+      <p className="mb-2 text-xs font-bold text-slate-400">{title}</p>
+      {items.length === 0 && <p className="text-xs text-slate-400">-</p>}
+      {items.slice(0, 6).map(([k, v]) => (
+        <div key={k} className="flex justify-between gap-2 text-xs">
+          <span className="truncate">{k}</span>
+          <b className="tabular-nums">{v}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function L({ t, children }: { t: string; children: React.ReactNode }) {
+  return (
+    <label className="block text-xs font-semibold text-slate-500">
+      {t}
+      <div className="mt-1">{children}</div>
+    </label>
+  );
+}
+
 function Regs({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
-  const [d, setD] = useState<{ total: number; joined: number; rows: Registration[] } | null>(null);
+  const [d, setD] = useState<RegData | null>(null);
+  const [q, setQ] = useState("");
   useEffect(() => {
-    const load = () =>
-      api<{ total: number; joined: number; rows: Registration[] }>(`/api/host/registrations?slug=${w.slug}`, undefined, hostKey).then(setD);
+    const load = () => api<RegData>(`/api/host/registrations?slug=${w.slug}`, undefined, hostKey).then(setD).catch(() => {});
     load();
-    const t = setInterval(load, 10000);
+    const t = setInterval(load, 15000);
     return () => clearInterval(t);
   }, [w.slug, hostKey]);
   if (!d) return <p className="text-slate-400">载入中…</p>;
+  const rows = q
+    ? d.rows.filter((r) => [r.name, r.email, r.phone, r.source, r.occupation].join(" ").toLowerCase().includes(q.toLowerCase()))
+    : d.rows;
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-2xl bg-white p-4 shadow-sm">
-          <div className="text-3xl font-extrabold tabular-nums">{d.total}</div>
-          <div className="text-sm text-slate-500">报名人数</div>
-        </div>
-        <div className="rounded-2xl bg-white p-4 shadow-sm">
-          <div className="text-3xl font-extrabold tabular-nums">{d.joined}</div>
-          <div className="text-sm text-slate-500">
-            进入教室 {d.total ? `（${Math.round((d.joined / d.total) * 100)}%）` : ""}
+      <p className="text-xs font-bold text-brand">{d.cohort}</p>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        {[
+          [d.total, "报名人数"],
+          ...d.attended.map(([l, n]) => [n, `出席 ${l}`] as [number, string]),
+          [d.paid, "正式课已付款"],
+        ].map(([v, l]) => (
+          <div key={String(l)} className="rounded-2xl bg-white p-3 shadow-sm">
+            <div className="text-2xl font-extrabold tabular-nums">{v}</div>
+            <div className="text-xs text-slate-500">{l}</div>
           </div>
-        </div>
+        ))}
       </div>
-      <a
-        href={`/api/host/registrations?slug=${w.slug}&format=csv&key=${encodeURIComponent(hostKey)}`}
-        className="block rounded-xl bg-slate-900 py-3 text-center font-semibold text-white"
-      >
-        ⬇ 下载 CSV（Excel 可开）
-      </a>
-      <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
-        <table className="w-full text-left text-sm">
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+        <Box title="参加哪一晚" items={d.byDay} />
+        <Box title="报名来源" items={d.bySource} />
+        <Box title="职业" items={d.byOccupation} />
+      </div>
+      <div className="flex gap-2">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="搜索名字 / 电话 / 来源"
+          className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand"
+        />
+        <a
+          href={`/api/host/registrations?slug=${w.slug}&format=csv&key=${encodeURIComponent(hostKey)}`}
+          className="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
+        >
+          ⬇ Excel / CSV
+        </a>
+      </div>
+      <div className="overflow-x-auto rounded-2xl bg-white shadow-sm">
+        <table className="w-full min-w-[720px] text-left text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500">
             <tr>
-              <th className="px-3 py-2">名字</th>
-              <th className="px-3 py-2">WhatsApp</th>
-              <th className="px-3 py-2">兴趣</th>
+              <th className="px-3 py-2">名字 / 联络</th>
+              <th className="px-3 py-2">职业 · 兴趣</th>
+              <th className="px-3 py-2">参加</th>
+              <th className="px-3 py-2">来源</th>
               <th className="px-3 py-2">出席</th>
+              <th className="px-3 py-2">正式课</th>
             </tr>
           </thead>
           <tbody>
-            {d.rows.map((r) => (
-              <tr key={r.id} className="border-t border-slate-100">
+            {rows.map((r) => (
+              <tr key={r.id} className="border-t border-slate-100 align-top">
                 <td className="px-3 py-2">
                   <div className="font-medium">{r.name}</div>
+                  <div className="text-xs text-slate-400">+{r.phone}</div>
                   <div className="text-xs text-slate-400">{r.email}</div>
+                  <div className="text-[11px] text-slate-300">{new Date(r.created_at).toLocaleString("en-GB", { timeZone: "Asia/Kuala_Lumpur" })}</div>
                 </td>
-                <td className="px-3 py-2 tabular-nums">+{r.phone}</td>
-                <td className="px-3 py-2 text-xs">{r.interest ?? "-"}</td>
-                <td className="px-3 py-2">{r.joined_at ? "✅" : "—"}</td>
+                <td className="px-3 py-2 text-xs">
+                  <div className="font-medium">{r.occupation ?? "-"}</div>
+                  <div className="text-slate-500">{r.interests.join("、") || "-"}</div>
+                </td>
+                <td className="px-3 py-2 text-xs">{r.attend_label}</td>
+                <td className="px-3 py-2 text-xs">
+                  <div>{r.source ?? "-"}</div>
+                  {r.utm_campaign && <div className="text-slate-400">{r.utm_campaign}</div>}
+                </td>
+                <td className="px-3 py-2 text-xs">
+                  {d.days.map((day) => (
+                    <div key={day.key} className={r.attendance[day.key] ? "text-emerald-600" : "text-slate-300"}>
+                      {r.attendance[day.key] ? "✅" : "—"} {day.label}
+                    </div>
+                  ))}
+                </td>
+                <td className="px-3 py-2 text-xs">
+                  <span className={r.order_status === "已付款" ? "font-bold text-emerald-600" : "text-slate-500"}>{r.order_status}</span>
+                  {r.order_code && <div className="font-mono text-[11px] text-slate-400">{r.order_code}</div>}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+/* ---------------- 页面内容编辑 ---------------- */
+function ContentEditor({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
+  const [c, setC] = useState<Content | null>(null);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<{ content: Content }>(`/api/host/content?slug=${w.slug}`, undefined, hostKey).then((r) => setC(r.content));
+  }, [w.slug, hostKey]);
+  if (!c) return <p className="text-slate-400">载入中…</p>;
+
+  const save = async (reset = false) => {
+    setBusy(true);
+    setMsg("");
+    try {
+      const r = await api<{ content: Content }>("/api/host/content", { slug: w.slug, content: c, reset }, hostKey);
+      setC(r.content);
+      // 先帮访客「暖」一次页面，让下一个打开的人直接看到新内容
+      await Promise.all([`/w/${w.slug}`, `/live/${w.slug}`].map((u) => fetch(u, { cache: "no-store" }).catch(() => {})));
+      await new Promise((ok) => setTimeout(ok, 1500));
+      setMsg("✅ 已保存，报名页和直播教室已更新");
+    } catch (e) {
+      setMsg("❌ " + (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const inp = "w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand";
+  const setDay = (i: number, patch: Partial<Content["days"][number]>) =>
+    setC({ ...c, days: c.days.map((d, j) => (j === i ? { ...d, ...patch } : d)) });
+
+  return (
+    <div className="space-y-4 pb-10">
+      <div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
+        <h3 className="font-bold">标题</h3>
+        <L t="活动名称">
+          <input className={inp} value={c.eventName} onChange={(e) => setC({ ...c, eventName: e.target.value })} />
+        </L>
+        <L t="主标题（每行一句）">
+          <textarea
+            className={inp}
+            rows={2}
+            value={c.titleLines.join("\n")}
+            onChange={(e) => setC({ ...c, titleLines: e.target.value.split("\n") })}
+          />
+        </L>
+        <L t="副标题">
+          <input className={inp} value={c.subtitle} onChange={(e) => setC({ ...c, subtitle: e.target.value })} />
+        </L>
+        <L t="宣传标语">
+          <input className={inp} value={c.slogan} onChange={(e) => setC({ ...c, slogan: e.target.value })} />
+        </L>
+        <L t="适合对象（用 | 分开）">
+          <input
+            className={inp}
+            value={c.audience.join("|")}
+            onChange={(e) => setC({ ...c, audience: e.target.value.split("|") })}
+          />
+        </L>
+      </div>
+
+      <div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
+        <h3 className="font-bold">课程日期与流程</h3>
+        <L t="区块标题">
+          <input className={inp} value={c.agendaTitle} onChange={(e) => setC({ ...c, agendaTitle: e.target.value })} />
+        </L>
+        {c.days.map((d, i) => (
+          <div key={i} className="space-y-2 rounded-xl border border-slate-100 bg-slate-50 p-3">
+            <div className="grid grid-cols-2 gap-2">
+              <L t="标签">
+                <input className={inp} value={d.label} onChange={(e) => setDay(i, { label: e.target.value })} />
+              </L>
+              <L t="主题">
+                <input className={inp} value={d.theme} onChange={(e) => setDay(i, { theme: e.target.value })} />
+              </L>
+              <L t="开始（马来西亚时间）">
+                <input
+                  type="datetime-local"
+                  className={inp}
+                  value={toLocalInput(d.start)}
+                  onChange={(e) => setDay(i, { start: fromLocalInput(e.target.value) })}
+                />
+              </L>
+              <L t="结束">
+                <input
+                  type="datetime-local"
+                  className={inp}
+                  value={toLocalInput(d.end)}
+                  onChange={(e) => setDay(i, { end: fromLocalInput(e.target.value) })}
+                />
+              </L>
+            </div>
+            <p className="text-xs font-semibold text-slate-500">流程</p>
+            {d.agenda.map((a, k) => (
+              <div key={k} className="flex gap-2">
+                <input
+                  className={inp + " w-24"}
+                  value={a.time}
+                  onChange={(e) => setDay(i, { agenda: d.agenda.map((x, j) => (j === k ? { ...x, time: e.target.value } : x)) })}
+                />
+                <input
+                  className={inp}
+                  value={a.text}
+                  onChange={(e) => setDay(i, { agenda: d.agenda.map((x, j) => (j === k ? { ...x, text: e.target.value } : x)) })}
+                />
+                <button type="button" className="text-xs text-red-400" onClick={() => setDay(i, { agenda: d.agenda.filter((_, j) => j !== k) })}>
+                  删除
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="text-xs font-semibold text-brand"
+              onClick={() => setDay(i, { agenda: [...d.agenda, { time: "", text: "" }] })}
+            >
+              ＋ 加一行
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
+        <h3 className="font-bold">这堂课你会得到（4 张卡片）</h3>
+        {c.gains.map((g, i) => (
+          <div key={i} className="flex gap-2">
+            <select
+              className={inp + " w-24"}
+              value={g.icon}
+              onChange={(e) => setC({ ...c, gains: c.gains.map((x, j) => (j === i ? { ...x, icon: e.target.value as typeof g.icon } : x)) })}
+            >
+              {ICON_NAMES.map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+            <div className="flex-1 space-y-1">
+              <input
+                className={inp}
+                value={g.title}
+                onChange={(e) => setC({ ...c, gains: c.gains.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)) })}
+              />
+              <textarea
+                className={inp}
+                rows={2}
+                value={g.text}
+                onChange={(e) => setC({ ...c, gains: c.gains.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)) })}
+              />
+            </div>
+          </div>
+        ))}
+        <L t="课程特色（用 | 分开）">
+          <input className={inp} value={c.features.join("|")} onChange={(e) => setC({ ...c, features: e.target.value.split("|") })} />
+        </L>
+      </div>
+
+      <div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
+        <h3 className="font-bold">导师</h3>
+        <L t="名字">
+          <input className={inp} value={c.speaker.name} onChange={(e) => setC({ ...c, speaker: { ...c.speaker, name: e.target.value } })} />
+        </L>
+        <L t="头衔（每行一个）">
+          <textarea
+            className={inp}
+            rows={3}
+            value={c.speaker.roles.join("\n")}
+            onChange={(e) => setC({ ...c, speaker: { ...c.speaker, roles: e.target.value.split("\n") } })}
+          />
+        </L>
+        <L t="照片网址（可留空）">
+          <input
+            className={inp}
+            value={c.speaker.photo ?? ""}
+            onChange={(e) => setC({ ...c, speaker: { ...c.speaker, photo: e.target.value } })}
+          />
+        </L>
+      </div>
+
+      <div className="sticky bottom-0 flex gap-2 bg-slate-100 py-3">
+        <button disabled={busy} onClick={() => save(false)} className="flex-1 rounded-xl bg-brand py-3 font-bold text-white disabled:opacity-50">
+          {busy ? "保存中…" : "保存"}
+        </button>
+        <button disabled={busy} onClick={() => save(true)} className="rounded-xl bg-white px-4 py-3 text-sm text-slate-500 ring-1 ring-slate-200">
+          还原预设
+        </button>
+      </div>
+      {msg && <p className="text-sm">{msg}</p>}
     </div>
   );
 }

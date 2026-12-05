@@ -1,15 +1,16 @@
 import "server-only";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import type { Content } from "./config";
 import type { Activity, LeaderRow, LiveState, Registration } from "./types";
 
 /**
  * 数据层：正式环境用 Supabase；本地没设 SUPABASE_URL 时用内存（只供测试，重启就没了）。
  */
 export interface Store {
-  addRegistration(r: Omit<Registration, "id" | "created_at" | "joined_at">): Promise<Registration>;
+  addRegistration(r: NewRegistration): Promise<Registration>;
   findRegistration(slug: string, contact: string): Promise<Registration | null>;
   getRegistration(id: string): Promise<Registration | null>;
-  markJoined(id: string): Promise<void>;
+  markJoined(id: string, dayKey: string): Promise<void>;
   listRegistrations(slug: string): Promise<Registration[]>;
 
   listActivities(slug: string): Promise<Activity[]>;
@@ -32,6 +33,25 @@ export interface Store {
   counts(activityId: string, nOptions: number): Promise<number[]>;
   leaderboard(slug: string, limit?: number): Promise<LeaderRow[]>;
   resetResponses(slug: string): Promise<void>;
+
+  getContent(slug: string): Promise<Partial<Content> | null>;
+  setContent(slug: string, c: Content): Promise<void>;
+}
+
+export type NewRegistration = Omit<Registration, "id" | "created_at" | "joined_at" | "attendance">;
+/** 旧版数据库（还没跑 003）也收得下：新资料塞进 interest 栏 */
+function legacyRow(r: NewRegistration) {
+  const extra = [r.occupation, (r.interests ?? []).join("/"), r.attend_days, r.source].filter(Boolean).join(" | ");
+  return {
+    webinar_slug: r.webinar_slug,
+    name: r.name,
+    email: r.email,
+    phone: r.phone,
+    country: r.country,
+    interest: extra || r.interest,
+    utm_source: r.utm_source,
+    utm_campaign: r.utm_campaign,
+  };
 }
 
 export function normPhone(p: string) {
@@ -51,12 +71,14 @@ export function phoneCandidates(p: string) {
 class SupabaseStore implements Store {
   constructor(private db: SupabaseClient) {}
 
-  async addRegistration(r: Omit<Registration, "id" | "created_at" | "joined_at">) {
-    const { data, error } = await this.db
-      .from("registrations")
-      .upsert(r, { onConflict: "webinar_slug,phone" })
-      .select()
-      .single();
+  async addRegistration(r: NewRegistration) {
+    const up = (row: object) =>
+      this.db.from("registrations").upsert(row, { onConflict: "webinar_slug,phone" }).select().single();
+    let { data, error } = await up(r);
+    if (error && (error.code === "PGRST204" || /column/i.test(error.message))) {
+      console.warn("registrations: 新栏位还没建（请跑 supabase/003），先用旧格式保存", error.message);
+      ({ data, error } = await up(legacyRow(r)));
+    }
     if (error) throw error;
     return data as Registration;
   }
@@ -73,12 +95,14 @@ class SupabaseStore implements Store {
     const { data } = await this.db.from("registrations").select().eq("id", id).maybeSingle();
     return (data as Registration) ?? null;
   }
-  async markJoined(id: string) {
-    await this.db
-      .from("registrations")
-      .update({ joined_at: new Date().toISOString() })
-      .eq("id", id)
-      .is("joined_at", null);
+  async markJoined(id: string, dayKey: string) {
+    const { error } = await this.db.rpc("mark_attendance", { p_id: id, p_day: dayKey });
+    if (error)
+      await this.db
+        .from("registrations")
+        .update({ joined_at: new Date().toISOString() })
+        .eq("id", id)
+        .is("joined_at", null);
   }
   async listRegistrations(slug: string) {
     const { data, error } = await this.db
@@ -153,10 +177,22 @@ class SupabaseStore implements Store {
   async resetResponses(slug: string) {
     await this.db.from("responses").delete().eq("webinar_slug", slug);
   }
+  async getContent(slug: string) {
+    const { data, error } = await this.db.from("webinar_content").select("content").eq("webinar_slug", slug).maybeSingle();
+    if (error) return null;
+    return (data?.content as Partial<Content>) ?? null;
+  }
+  async setContent(slug: string, c: Content) {
+    const { error } = await this.db
+      .from("webinar_content")
+      .upsert({ webinar_slug: slug, content: c, updated_at: new Date().toISOString() });
+    if (error) throw error;
+  }
 }
 
 // ---------- 内存（本地测试） ----------
 type Mem = {
+  content?: Record<string, Content>;
   regs: Registration[];
   acts: Activity[];
   states: Record<string, LiveState>;
@@ -169,7 +205,7 @@ class MemoryStore implements Store {
     g.__baisMem ??= { regs: [], acts: [], states: {}, resp: [] };
     this.m = g.__baisMem;
   }
-  async addRegistration(r: Omit<Registration, "id" | "created_at" | "joined_at">) {
+  async addRegistration(r: NewRegistration) {
     const ex = this.m.regs.find((x) => x.webinar_slug === r.webinar_slug && x.phone === r.phone);
     if (ex) return Object.assign(ex, r);
     const row: Registration = {
@@ -177,6 +213,7 @@ class MemoryStore implements Store {
       id: crypto.randomUUID(),
       created_at: new Date().toISOString(),
       joined_at: null,
+      attendance: {},
     };
     this.m.regs.unshift(row);
     return row;
@@ -194,9 +231,13 @@ class MemoryStore implements Store {
   async getRegistration(id: string) {
     return this.m.regs.find((r) => r.id === id) ?? null;
   }
-  async markJoined(id: string) {
+  async markJoined(id: string, dayKey: string) {
     const r = this.m.regs.find((x) => x.id === id);
-    if (r && !r.joined_at) r.joined_at = new Date().toISOString();
+    if (!r) return;
+    const now = new Date().toISOString();
+    r.joined_at ??= now;
+    r.attendance ??= {};
+    r.attendance[dayKey] ??= now;
   }
   async listRegistrations(slug: string) {
     return this.m.regs.filter((r) => r.webinar_slug === slug);
@@ -246,6 +287,13 @@ class MemoryStore implements Store {
   }
   async resetResponses(slug: string) {
     this.m.resp = this.m.resp.filter((r) => r.webinar_slug !== slug);
+  }
+  async getContent(slug: string) {
+    return this.m.content?.[slug] ?? null;
+  }
+  async setContent(slug: string, c: Content) {
+    this.m.content ??= {};
+    this.m.content[slug] = c;
   }
 }
 

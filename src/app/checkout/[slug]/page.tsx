@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { getWebinar, WEBINARS } from "@/lib/config";
+import { allSlugs, getWebinar } from "@/lib/config";
 import Checkout from "./Checkout";
 
 export async function generateMetadata({ params }: PageProps<"/checkout/[slug]">) {
@@ -8,7 +8,7 @@ export async function generateMetadata({ params }: PageProps<"/checkout/[slug]">
 }
 
 export function generateStaticParams() {
-  return Object.keys(WEBINARS).map((slug) => ({ slug }));
+  return allSlugs().map((slug) => ({ slug }));
 }
 
 export default async function Page({ params }: PageProps<"/checkout/[slug]">) {

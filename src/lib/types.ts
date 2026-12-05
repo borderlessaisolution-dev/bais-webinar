@@ -49,6 +49,17 @@ export type Registration = {
   utm_campaign: string | null;
   created_at: string;
   joined_at: string | null;
+  cohort?: string | null;
+  occupation?: string | null;
+  interests?: string[];
+  attend_days?: string | null;
+  consent?: boolean;
+  consent_at?: string | null;
+  utm_medium?: string | null;
+  utm_content?: string | null;
+  referrer?: string | null;
+  source?: string | null;
+  attendance?: Record<string, string>;
 };
 
 export type ChatMsg = { id: string; name: string; text: string; ts: number; host?: boolean };

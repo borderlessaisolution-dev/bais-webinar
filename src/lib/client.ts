@@ -70,3 +70,66 @@ export function gcalUrl(title: string, startIso: string, durationMin: number, de
   const p = new URLSearchParams({ action: "TEMPLATE", text: title, dates: `${f(start)}/${f(end)}`, details, location });
   return `https://calendar.google.com/calendar/render?${p}`;
 }
+
+const MY = "Asia/Kuala_Lumpur";
+const WD = ["日", "一", "二", "三", "四", "五", "六"];
+function parts(iso: string) {
+  const p = new Intl.DateTimeFormat("en-GB", {
+    timeZone: MY,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: false,
+    weekday: "short",
+  }).formatToParts(new Date(iso));
+  const g = (t: string) => p.find((x) => x.type === t)?.value ?? "";
+  return {
+    d: g("day"),
+    m: g("month"),
+    y: g("year"),
+    h: Number(g("hour")) % 24,
+    min: g("minute"),
+    wd: WD[["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(g("weekday"))] ?? "",
+  };
+}
+/** 26/12/2026（六） */
+export function dmy(iso: string, withYear = true) {
+  const p = parts(iso);
+  return `${p.d}/${p.m}${withYear ? "/" + p.y : ""}（${p.wd}）`;
+}
+/** 星期六 */
+export function weekdayLong(iso: string) {
+  return "星期" + parts(iso).wd;
+}
+/** 8:30 PM */
+export function hm12(iso: string) {
+  const p = parts(iso);
+  const h = p.h % 12 === 0 ? 12 : p.h % 12;
+  return `${h}:${p.min} ${p.h < 12 ? "AM" : "PM"}`;
+}
+/** 8:30 PM – 9:30 PM */
+export function timeRange(start: string, end: string) {
+  return `${hm12(start)} – ${hm12(end)}`;
+}
+/** datetime-local 输入框用（马来西亚时间） */
+export function toLocalInput(iso: string) {
+  const p = parts(iso);
+  return `${p.y}-${p.m}-${p.d}T${String(p.h).padStart(2, "0")}:${p.min}`;
+}
+export function fromLocalInput(v: string) {
+  return v.length === 16 ? `${v}:00+08:00` : v;
+}
+
+/** 现在时间（只在浏览器取，避免预渲染时用到 Date.now）；每 30 秒更新 */
+import { useEffect as _useEffect, useState as _useState } from "react";
+export function useNowMs(everyMs = 30000) {
+  const [now, setNow] = _useState<number | null>(null);
+  _useEffect(() => {
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(t);
+  }, [everyMs]);
+  return now;
+}
