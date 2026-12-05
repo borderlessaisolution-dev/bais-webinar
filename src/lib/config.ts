@@ -109,14 +109,13 @@ export const WEBINARS: Record<string, WebinarConfig> = {
       speaker: {
         name: "Jessie Teh",
         roles: ["马来西亚蓝丝带联合创办人", "蓝丝带女性健康导师", "JI Osteoriental创办人"],
-        // 收到 Jessie 的高清原照后放到 public/speakers/jessie.jpg 再填上 "/speakers/jessie.jpg"
-        photo: undefined,
+        photo: "/speakers/jessie.jpg",
       },
     },
     occupations: ["美容院老板", "美容师", "产康从业者", "工作室老板", "其他"],
     interests: ["产后修复", "女性生殖健康", "拓展门店服务项目", "了解专业培训课程", "其他"],
     groupName: "【蓝丝带】Preview Class 001",
-    groupLink: process.env.NEXT_PUBLIC_GROUP_LINK_LANSIDAI || "https://chat.whatsapp.com/REPLACE_WITH_001_GROUP_INVITE",
+    groupLink: process.env.NEXT_PUBLIC_GROUP_LINK_LANSIDAI || "https://chat.whatsapp.com/JbpyZaG5dkFDY3bi8oYLea",
     consultPhone: "60193907381",
     consultDisplay: "019 390 7381",
     posters: {
