@@ -9,10 +9,15 @@ export async function GET() {
   const d = db();
   if (!d) checks.supabase = "❌ 没设 SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY（现在用内存，资料会不见）";
   else {
-    for (const t of ["registrations", "activities", "responses", "live_state", "course_sessions", "orders"]) {
+    for (const t of ["registrations", "activities", "responses", "live_state", "course_sessions", "orders", "webinar_content"]) {
       const { error } = await d.from(t).select("*", { count: "exact", head: true });
       checks[t] = error ? `❌ ${error.message}` : "✅";
     }
+    // 003：报名表新栏位
+    const { error: e3 } = await d
+      .from("registrations")
+      .select("cohort, occupation, interests, attend_days, consent, source, utm_medium, utm_content, referrer, attendance", { head: true });
+    checks["003 新栏位"] = e3 ? `❌ ${e3.message}` : "✅";
   }
   // Supabase key 种类：要用 service_role / secret，不能用 anon / publishable
   const k = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
