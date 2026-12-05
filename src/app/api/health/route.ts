@@ -34,7 +34,7 @@ export async function GET() {
   }
   return NextResponse.json({
     supabaseKey: keyType,
-    metaPixel: process.env.NEXT_PUBLIC_META_PIXEL_ID ? "✅" : "未设定",
+    metaPixel: process.env.NEXT_PUBLIC_META_PIXEL_ID || "1506488991390148（写在程序里）",
     env: {
       NEXT_PUBLIC_LIVEKIT_URL: process.env.NEXT_PUBLIC_LIVEKIT_URL ?? "❌ 没设",
       LIVEKIT_API_KEY: env("LIVEKIT_API_KEY"),

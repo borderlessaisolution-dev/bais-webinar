@@ -9,7 +9,8 @@ declare global {
   }
 }
 
-export const PIXEL_ID = process.env.NEXT_PUBLIC_META_PIXEL_ID || "";
+// 蓝丝带 Webinar Pixel（Pixel ID 本来就会出现在网页上，不是机密）
+export const PIXEL_ID = process.env.NEXT_PUBLIC_META_PIXEL_ID || "1506488991390148";
 let inited = false;
 
 export function initPixel() {
