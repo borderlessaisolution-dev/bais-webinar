@@ -9,9 +9,10 @@ import {
 } from "@livekit/components-react";
 import { RoomEvent } from "livekit-client";
 import { scheduleStatus, type Content, type WebinarConfig } from "@/lib/config";
-import type { Activity, ChatMsg, LiveState, Order, Registration, SessionAvail } from "@/lib/types";
+import type { Activity, ChatMsg, LiveState, Order, SessionAvail } from "@/lib/types";
 import { api, dec, enc, fmtDate, fromLocalInput, money, toLocalInput, useNowMs } from "@/lib/client";
 import { ICON_NAMES } from "@/components/icons";
+import { RegistrationList } from "@/components/Registrations";
 import {
   ChatInput,
   ChatList,
@@ -254,6 +255,14 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
               return st.phase === "ended" ? "课程已结束" : `${st.day.label} ${st.day.theme}${st.phase === "live" ? "（直播时间）" : ""}`;
             })()}
           </p>
+          <a
+            href={`/admin/${w.slug}`}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold hover:bg-white/20"
+          >
+            📋 报名名单页
+          </a>
           <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {count} 人在线</span>
         </div>
         <div className="relative">
@@ -321,7 +330,7 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
           )}
           {tab === "sales" && <Sales w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />}
           {tab === "bank" && <Bank w={w} hostKey={hostKey} acts={acts} reload={loadActs} act={act} goCtrl={() => setTab("ctrl")} />}
-          {tab === "regs" && <Regs w={w} hostKey={hostKey} />}
+          {tab === "regs" && <RegistrationList w={w} hostKey={hostKey} />}
           {tab === "content" && <ContentEditor w={w} hostKey={hostKey} />}
         </div>
       </section>
@@ -627,144 +636,12 @@ function Bank({
   );
 }
 
-type RegRow = Registration & {
-  attend_label: string;
-  order_status: string;
-  order_code: string | null;
-  interests: string[];
-  attendance: Record<string, string>;
-};
-type RegData = {
-  cohort: string;
-  total: number;
-  joined: number;
-  paid: number;
-  attended: [string, number][];
-  byDay: [string, number][];
-  bySource: [string, number][];
-  byOccupation: [string, number][];
-  days: { key: string; label: string }[];
-  rows: RegRow[];
-};
-
-function Box({ title, items }: { title: string; items: [string, number][] }) {
-  return (
-    <div className="rounded-2xl bg-white p-3 shadow-sm">
-      <p className="mb-2 text-xs font-bold text-slate-400">{title}</p>
-      {items.length === 0 && <p className="text-xs text-slate-400">-</p>}
-      {items.slice(0, 6).map(([k, v]) => (
-        <div key={k} className="flex justify-between gap-2 text-xs">
-          <span className="truncate">{k}</span>
-          <b className="tabular-nums">{v}</b>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function L({ t, children }: { t: string; children: React.ReactNode }) {
   return (
     <label className="block text-xs font-semibold text-slate-500">
       {t}
       <div className="mt-1">{children}</div>
     </label>
-  );
-}
-
-function Regs({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
-  const [d, setD] = useState<RegData | null>(null);
-  const [q, setQ] = useState("");
-  useEffect(() => {
-    const load = () => api<RegData>(`/api/host/registrations?slug=${w.slug}`, undefined, hostKey).then(setD).catch(() => {});
-    load();
-    const t = setInterval(load, 15000);
-    return () => clearInterval(t);
-  }, [w.slug, hostKey]);
-  if (!d) return <p className="text-slate-400">载入中…</p>;
-  const rows = q
-    ? d.rows.filter((r) => [r.name, r.email, r.phone, r.source, r.occupation].join(" ").toLowerCase().includes(q.toLowerCase()))
-    : d.rows;
-  return (
-    <div className="space-y-3">
-      <p className="text-xs font-bold text-brand">{d.cohort}</p>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        {[
-          [d.total, "报名人数"],
-          ...d.attended.map(([l, n]) => [n, `出席 ${l}`] as [number, string]),
-          [d.paid, "正式课已付款"],
-        ].map(([v, l]) => (
-          <div key={String(l)} className="rounded-2xl bg-white p-3 shadow-sm">
-            <div className="text-2xl font-extrabold tabular-nums">{v}</div>
-            <div className="text-xs text-slate-500">{l}</div>
-          </div>
-        ))}
-      </div>
-      <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-        <Box title="参加哪一晚" items={d.byDay} />
-        <Box title="报名来源" items={d.bySource} />
-        <Box title="职业" items={d.byOccupation} />
-      </div>
-      <div className="flex gap-2">
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="搜索名字 / 电话 / 来源"
-          className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand"
-        />
-        <a
-          href={`/api/host/registrations?slug=${w.slug}&format=csv&key=${encodeURIComponent(hostKey)}`}
-          className="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
-        >
-          ⬇ Excel / CSV
-        </a>
-      </div>
-      <div className="overflow-x-auto rounded-2xl bg-white shadow-sm">
-        <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="bg-slate-50 text-xs text-slate-500">
-            <tr>
-              <th className="px-3 py-2">名字 / 联络</th>
-              <th className="px-3 py-2">职业 · 兴趣</th>
-              <th className="px-3 py-2">参加</th>
-              <th className="px-3 py-2">来源</th>
-              <th className="px-3 py-2">出席</th>
-              <th className="px-3 py-2">正式课</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id} className="border-t border-slate-100 align-top">
-                <td className="px-3 py-2">
-                  <div className="font-medium">{r.name}</div>
-                  <div className="text-xs text-slate-400">+{r.phone}</div>
-                  <div className="text-xs text-slate-400">{r.email}</div>
-                  <div className="text-[11px] text-slate-300">{new Date(r.created_at).toLocaleString("en-GB", { timeZone: "Asia/Kuala_Lumpur" })}</div>
-                </td>
-                <td className="px-3 py-2 text-xs">
-                  <div className="font-medium">{r.occupation ?? "-"}</div>
-                  <div className="text-slate-500">{r.interests.join("、") || "-"}</div>
-                </td>
-                <td className="px-3 py-2 text-xs">{r.attend_label}</td>
-                <td className="px-3 py-2 text-xs">
-                  <div>{r.source ?? "-"}</div>
-                  {r.utm_campaign && <div className="text-slate-400">{r.utm_campaign}</div>}
-                </td>
-                <td className="px-3 py-2 text-xs">
-                  {d.days.map((day) => (
-                    <div key={day.key} className={r.attendance[day.key] ? "text-emerald-600" : "text-slate-300"}>
-                      {r.attendance[day.key] ? "✅" : "—"} {day.label}
-                    </div>
-                  ))}
-                </td>
-                <td className="px-3 py-2 text-xs">
-                  <span className={r.order_status === "已付款" ? "font-bold text-emerald-600" : "text-slate-500"}>{r.order_status}</span>
-                  {r.order_code && <div className="font-mono text-[11px] text-slate-400">{r.order_code}</div>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
   );
 }
 
