@@ -23,7 +23,9 @@ export async function POST(req: Request) {
     if (!act) return bad("找不到题目", 404);
     const zeros = act.options.map(() => 0);
     next =
-      act.type === "poll"
+      act.type === "open"
+        ? { kind: "open", v, activity: toPublic(act), startedAt: v, phase: "question", explanation: null }
+        : act.type === "poll"
         ? { kind: "poll", v, activity: toPublic(act), startedAt: v, closed: false, counts: zeros }
         : {
             kind: "quiz",
@@ -34,6 +36,11 @@ export async function POST(req: Request) {
             correctIndex: null,
             counts: zeros,
           };
+  } else if (cur.kind === "open" && (action === "refresh" || action === "close" || action === "reveal")) {
+    // 讨论题：学员在聊天室回答，老师按「公布参考答案」
+    if (action !== "reveal") return NextResponse.json({ state: cur, answered });
+    const act = await s.getActivity(cur.activity.id);
+    next = { ...cur, v, phase: "reveal", explanation: act?.explanation ?? null };
   } else if (action === "refresh" || action === "close" || action === "reveal") {
     if (cur.kind !== "poll" && cur.kind !== "quiz") return NextResponse.json({ state: cur, answered });
     const counts = await s.counts(cur.activity.id, cur.activity.options.length);
@@ -42,7 +49,7 @@ export async function POST(req: Request) {
       next = { ...cur, v, counts, closed: cur.closed || action === "close" };
     } else if (action === "reveal") {
       const act = await s.getActivity(cur.activity.id);
-      next = { ...cur, v, counts, phase: "reveal", correctIndex: act?.correct_index ?? null };
+      next = { ...cur, v, counts, phase: "reveal", correctIndex: act?.correct_index ?? null, explanation: act?.explanation ?? null };
     } else {
       // quiz 进行中：票数只给老师看，不广播（避免学员跟风）
       return NextResponse.json({ state: cur, answered, hostCounts: counts });

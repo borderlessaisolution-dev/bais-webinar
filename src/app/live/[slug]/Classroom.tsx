@@ -18,6 +18,7 @@ import {
   ChatList,
   FloaterLayer,
   Leaderboard,
+  Explain,
   ResultBars,
   Stage,
   TILES,
@@ -329,7 +330,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
           <div className="flex border-b border-slate-200 text-sm font-semibold md:hidden">
             {(
               [
-                ["act", state.kind === "leaderboard" ? "🏆 排行榜" : state.kind === "poll" ? "📊 投票" : "⚡ 抢答"],
+                ["act", state.kind === "leaderboard" ? "🏆 排行榜" : state.kind === "poll" ? "📊 投票" : state.kind === "open" ? "💬 讨论题" : "⚡ 抢答"],
                 ["chat", "💬 聊天"],
               ] as const
             ).map(([k, l]) => (
@@ -447,6 +448,22 @@ function ActivityPanel({
     );
   }
 
+  if (state.kind === "open") {
+    return (
+      <div className="pop-in" key={a.id + state.phase}>
+        <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-xs font-bold text-brand">💬 课堂讨论</span>
+        <h3 className="mt-2 text-lg font-bold leading-snug">{a.question}</h3>
+        {state.phase === "question" ? (
+          <p className="mt-4 rounded-2xl bg-slate-50 p-4 text-center text-sm text-slate-600">
+            ✍️ 在下面的聊天室打出你的答案，老师稍后会公布参考答案
+          </p>
+        ) : (
+          <Explain text={state.explanation} title="参考答案 / 讲解" />
+        )}
+      </div>
+    );
+  }
+
   // quiz
   const total_ms = a.duration_sec * 1000;
   if (state.phase === "reveal") {
@@ -466,6 +483,7 @@ function ActivityPanel({
         </div>
         <h3 className="mb-3 font-bold leading-snug">{a.question}</h3>
         <ResultBars options={a.options} counts={state.counts} correctIndex={state.correctIndex} mine={mine?.choice} kahoot />
+        <Explain text={state.explanation} />
       </div>
     );
   }
@@ -496,7 +514,7 @@ function ActivityPanel({
             <button
               key={i}
               onClick={() => onAnswer(a.id, i)}
-              className={`${TILES[i].bg} flex min-h-[80px] flex-col items-start justify-between rounded-xl p-3 text-left text-white shadow-md transition active:scale-95`}
+              className={`${TILES[i].bg} ${a.options.length % 2 === 1 && i === a.options.length - 1 ? "col-span-2" : ""} flex ${a.options.length > 4 ? "min-h-[60px]" : "min-h-[72px]"} flex-col items-start justify-between rounded-xl p-3 text-left text-white shadow-md transition active:scale-95`}
             >
               <span className="text-xl">{TILES[i].shape}</span>
               <span className="text-[15px] font-bold leading-tight">{o}</span>

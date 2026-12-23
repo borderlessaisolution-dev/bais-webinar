@@ -200,9 +200,14 @@ export default function Landing({ w, c }: { w: WebinarConfig; c: Content }) {
       <section className="bg-lavender/60 py-12">
         <div className="mx-auto max-w-6xl px-5 md:px-6">
           <SectionTitle>这堂课你会得到</SectionTitle>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
-            {c.gains.map((g) => (
-              <div key={g.title} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-lavender md:p-5">
+          <div className={`grid grid-cols-2 gap-3 md:gap-4 ${c.gains.length === 3 ? "md:grid-cols-3" : "md:grid-cols-4"}`}>
+            {c.gains.map((g, i) => (
+              <div
+                key={g.title}
+                className={`rounded-2xl bg-white p-4 shadow-sm ring-1 ring-lavender md:p-5 ${
+                  c.gains.length % 2 === 1 && i === c.gains.length - 1 ? "col-span-2 md:col-span-1" : ""
+                }`}
+              >
                 <div className="grid h-11 w-11 place-items-center rounded-xl bg-lavender text-brand">
                   <LineIcon name={g.icon} className="h-6 w-6" />
                 </div>

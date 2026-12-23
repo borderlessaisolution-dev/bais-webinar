@@ -58,7 +58,7 @@ export async function livekitToken(opts: {
 }
 
 export function toPublic(a: Activity): PublicActivity {
-  return { id: a.id, type: a.type, question: a.question, options: a.options, duration_sec: a.duration_sec };
+  return { id: a.id, type: a.type, question: a.question, options: a.options, duration_sec: a.duration_sec, day: a.day ?? null };
 }
 
 export function bad(msg: string, status = 400) {

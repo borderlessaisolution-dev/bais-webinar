@@ -329,7 +329,7 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
             />
           )}
           {tab === "sales" && <Sales w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />}
-          {tab === "bank" && <Bank w={w} hostKey={hostKey} acts={acts} reload={loadActs} act={act} goCtrl={() => setTab("ctrl")} />}
+          {tab === "bank" && <Bank w={w} hostKey={hostKey} acts={acts} reload={loadActs} act={act} goCtrl={() => setTab("ctrl")} days={c.days} />}
           {tab === "regs" && <RegistrationList w={w} hostKey={hostKey} />}
           {tab === "content" && <ContentEditor w={w} hostKey={hostKey} />}
         </div>
@@ -369,7 +369,7 @@ function Control({
   const B = "rounded-xl px-4 py-3 font-bold transition active:scale-[0.98]";
   const nextBtn = nextAct && (
     <button onClick={() => act("start", nextAct.id)} className={`${B} w-full bg-brand text-white`}>
-      ▶ 下一题：{nextAct.type === "quiz" ? "⚡" : "📊"} {nextAct.question.slice(0, 24)}
+      ▶ 下一题：{nextAct.type === "quiz" ? "⚡" : nextAct.type === "open" ? "💬" : "📊"} {nextAct.question.slice(0, 24)}
     </button>
   );
 
@@ -413,6 +413,34 @@ function Control({
           </>
         )}
 
+        {state.kind === "open" && (
+          <>
+            <span className="text-xs font-bold text-slate-400">
+              {state.phase === "reveal" ? "💬 讨论题 · 已公布参考答案" : "💬 讨论题进行中（学员在聊天室回答）"}
+            </span>
+            <h3 className="font-bold leading-snug">{state.activity.question}</h3>
+          </>
+        )}
+
+        {/* 老师看得到的答案 + 讲解（公布前学员看不到） */}
+        {"activity" in state &&
+          (() => {
+            const full = acts.find((x) => x.id === state.activity.id);
+            if (!full) return null;
+            const revealed = (state.kind === "quiz" || state.kind === "open") && state.phase === "reveal";
+            return (
+              <div className="mt-3 rounded-xl bg-amber-50 p-3 text-sm">
+                {full.type === "quiz" && full.correct_index != null && (
+                  <p className="font-bold text-amber-800">
+                    ✅ 正确答案：{TILES[full.correct_index]?.shape} {full.options[full.correct_index]}
+                  </p>
+                )}
+                {full.explanation && <p className="mt-1 whitespace-pre-line text-amber-900">{full.explanation}</p>}
+                <p className="mt-1 text-[11px] text-amber-600">{revealed ? "学员现在也看得到" : "只有你看得到，公布后学员才看到"}</p>
+              </div>
+            );
+          })()}
+
         {state.kind === "leaderboard" && (
           <>
             <h3 className="mb-4 text-center text-lg font-extrabold">🏆 排行榜 Top 10</h3>
@@ -430,6 +458,11 @@ function Control({
         {state.kind === "quiz" && state.phase === "question" && (
           <button onClick={() => act("reveal")} className={`${B} bg-emerald-600 text-white`}>
             ✅ 马上公布答案
+          </button>
+        )}
+        {state.kind === "open" && state.phase === "question" && (
+          <button onClick={() => act("reveal")} className={`${B} bg-emerald-600 text-white`}>
+            ✅ 公布参考答案
           </button>
         )}
         {state.kind === "quiz" && state.phase === "reveal" && (
@@ -482,6 +515,7 @@ function Bank({
   reload,
   act,
   goCtrl,
+  days,
 }: {
   w: WebinarConfig;
   hostKey: string;
@@ -489,8 +523,18 @@ function Bank({
   reload: () => Promise<void>;
   act: (a: string, id?: string) => Promise<void>;
   goCtrl: () => void;
+  days: { key: string; label: string; theme: string }[];
 }) {
-  const empty = { type: "quiz" as "poll" | "quiz", question: "", options: ["", "", "", ""], correct_index: 0, duration_sec: 15 };
+  type T = "poll" | "quiz" | "open";
+  const empty = {
+    type: "quiz" as T,
+    question: "",
+    options: ["", "", "", "", ""],
+    correct_index: 0,
+    duration_sec: 20,
+    explanation: "",
+    day: days[0]?.key ?? "",
+  };
   const [f, setF] = useState<typeof empty & { id?: string; sort?: number }>(empty);
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState("");
@@ -512,6 +556,14 @@ function Bank({
     reload();
   }
   const inp = "w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand";
+  const typeLabel: Record<T, string> = { quiz: "⚡ 抢答（有答案）", poll: "📊 投票（没答案）", open: "💬 讨论题（聊天室回答）" };
+
+  const groups = [
+    ...days.map((d) => ({ key: d.key, title: `${d.label} · ${d.theme}` })),
+    { key: "", title: "未分日期" },
+  ]
+    .map((g) => ({ ...g, items: acts.filter((a) => (a.day ?? "") === g.key || (g.key === "" && !days.some((d) => d.key === a.day))) }))
+    .filter((g) => g.items.length > 0);
 
   return (
     <div className="space-y-3">
@@ -522,18 +574,29 @@ function Bank({
       )}
       {open && (
         <form onSubmit={save} className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
-          <div className="flex gap-2">
-            {(["quiz", "poll"] as const).map((t) => (
+          <div className="grid grid-cols-3 gap-2">
+            {(["quiz", "poll", "open"] as const).map((t) => (
               <button
                 type="button"
                 key={t}
-                onClick={() => setF({ ...f, type: t, duration_sec: t === "quiz" ? 15 : 30 })}
-                className={`flex-1 rounded-lg py-2 text-sm font-semibold ${f.type === t ? "bg-brand text-white" : "bg-slate-100"}`}
+                onClick={() => setF({ ...f, type: t, duration_sec: t === "quiz" ? 20 : 30 })}
+                className={`rounded-lg px-1 py-2 text-xs font-semibold ${f.type === t ? "bg-brand text-white" : "bg-slate-100"}`}
               >
-                {t === "quiz" ? "⚡ 抢答（有答案）" : "📊 投票（没答案）"}
+                {typeLabel[t]}
               </button>
             ))}
           </div>
+          <label className="flex items-center gap-2 text-sm">
+            哪一晚
+            <select value={f.day} onChange={(e) => setF({ ...f, day: e.target.value })} className={inp + " w-auto"}>
+              {days.map((d) => (
+                <option key={d.key} value={d.key}>
+                  {d.label} {d.theme}
+                </option>
+              ))}
+              <option value="">不分日期</option>
+            </select>
+          </label>
           <textarea
             required
             value={f.question}
@@ -542,34 +605,44 @@ function Bank({
             rows={2}
             className={inp}
           />
-          {f.options.map((o, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-md text-white ${TILES[i].bg}`}>{TILES[i].shape}</span>
+          {f.type !== "open" &&
+            f.options.map((o, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-md text-white ${TILES[i].bg}`}>{TILES[i].shape}</span>
+                <input
+                  value={o}
+                  onChange={(e) => setF({ ...f, options: f.options.map((x, j) => (j === i ? e.target.value : x)) })}
+                  placeholder={`选项 ${String.fromCharCode(65 + i)}${i >= 2 ? "（可不填）" : ""}`}
+                  className={inp}
+                />
+                {f.type === "quiz" && (
+                  <label className="flex shrink-0 items-center gap-1 text-xs">
+                    <input type="radio" checked={f.correct_index === i} onChange={() => setF({ ...f, correct_index: i })} />
+                    正确
+                  </label>
+                )}
+              </div>
+            ))}
+          <textarea
+            value={f.explanation}
+            onChange={(e) => setF({ ...f, explanation: e.target.value })}
+            placeholder={f.type === "open" ? "参考答案 / 讲解（老师按「公布」后学员才看到）" : "讲解（公布答案时显示，可不填）"}
+            rows={3}
+            className={inp}
+          />
+          {f.type !== "open" && (
+            <label className="flex items-center gap-2 text-sm">
+              时间（秒）
               <input
-                value={o}
-                onChange={(e) => setF({ ...f, options: f.options.map((x, j) => (j === i ? e.target.value : x)) })}
-                placeholder={`选项 ${i + 1}${i >= 2 ? "（可不填）" : ""}`}
-                className={inp}
+                type="number"
+                min={5}
+                max={120}
+                value={f.duration_sec}
+                onChange={(e) => setF({ ...f, duration_sec: Number(e.target.value) })}
+                className={inp + " w-24"}
               />
-              {f.type === "quiz" && (
-                <label className="flex shrink-0 items-center gap-1 text-xs">
-                  <input type="radio" checked={f.correct_index === i} onChange={() => setF({ ...f, correct_index: i })} />
-                  正确
-                </label>
-              )}
-            </div>
-          ))}
-          <label className="flex items-center gap-2 text-sm">
-            时间（秒）
-            <input
-              type="number"
-              min={5}
-              max={120}
-              value={f.duration_sec}
-              onChange={(e) => setF({ ...f, duration_sec: Number(e.target.value) })}
-              className={inp + " w-24"}
-            />
-          </label>
+            </label>
+          )}
           {err && <p className="text-sm text-red-600">{err}</p>}
           <div className="flex gap-2">
             <button type="button" onClick={() => { setOpen(false); setF(empty); }} className="flex-1 rounded-lg bg-slate-100 py-2.5 font-semibold">
@@ -580,56 +653,66 @@ function Bank({
         </form>
       )}
 
-      {acts.map((a, i) => (
-        <div key={a.id} className="rounded-2xl bg-white p-3 shadow-sm">
-          <div className="flex items-start gap-2">
-            <span className="mt-0.5 text-xs text-slate-400">{i + 1}</span>
-            <div className="min-w-0 flex-1">
-              <span className={`text-xs font-bold ${a.type === "quiz" ? "text-amber-600" : "text-brand"}`}>
-                {a.type === "quiz" ? "⚡ 抢答" : "📊 投票"} · {a.duration_sec}s
-              </span>
-              <p className="font-semibold leading-snug">{a.question}</p>
-              <p className="mt-1 text-xs text-slate-500">
-                {a.options.map((o, j) => (
-                  <span key={j} className={j === a.correct_index ? "font-bold text-emerald-600" : ""}>
-                    {j > 0 && " / "}
-                    {o}
+      {groups.map((g) => (
+        <div key={g.key || "none"} className="space-y-2">
+          <p className="pt-2 text-xs font-bold text-brand">{g.title}</p>
+          {g.items.map((a, i) => (
+            <div key={a.id} className="rounded-2xl bg-white p-3 shadow-sm">
+              <div className="flex items-start gap-2">
+                <span className="mt-0.5 text-xs text-slate-400">Q{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <span className={`text-xs font-bold ${a.type === "quiz" ? "text-amber-600" : "text-brand"}`}>
+                    {a.type === "quiz" ? `⚡ 抢答 · ${a.duration_sec}s` : a.type === "open" ? "💬 讨论题" : `📊 投票 · ${a.duration_sec}s`}
                   </span>
-                ))}
-              </p>
+                  <p className="font-semibold leading-snug">{a.question}</p>
+                  {a.options.length > 0 && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      {a.options.map((o, j) => (
+                        <span key={j} className={j === a.correct_index ? "font-bold text-emerald-600" : ""}>
+                          {j > 0 && " / "}
+                          {String.fromCharCode(65 + j)}. {o}
+                        </span>
+                      ))}
+                    </p>
+                  )}
+                  {a.explanation && <p className="mt-1 line-clamp-2 text-xs text-slate-400">💡 {a.explanation}</p>}
+                </div>
+                <button
+                  onClick={async () => {
+                    await act("start", a.id);
+                    goCtrl();
+                  }}
+                  className="shrink-0 rounded-lg bg-brand px-3 py-2 text-sm font-bold text-white"
+                >
+                  ▶ 开始
+                </button>
+              </div>
+              <div className="mt-2 flex justify-end gap-3 text-xs text-slate-400">
+                <button
+                  onClick={() => {
+                    setF({
+                      id: a.id,
+                      sort: a.sort,
+                      type: a.type,
+                      question: a.question,
+                      options: [...a.options, "", "", "", "", ""].slice(0, 5),
+                      correct_index: a.correct_index ?? 0,
+                      duration_sec: a.duration_sec,
+                      explanation: a.explanation ?? "",
+                      day: a.day ?? "",
+                    });
+                    setOpen(true);
+                    window.scrollTo({ top: 0 });
+                  }}
+                >
+                  编辑
+                </button>
+                <button onClick={() => del(a.id)} className="text-red-400">
+                  删除
+                </button>
+              </div>
             </div>
-            <button
-              onClick={async () => {
-                await act("start", a.id);
-                goCtrl();
-              }}
-              className="shrink-0 rounded-lg bg-brand px-3 py-2 text-sm font-bold text-white"
-            >
-              ▶ 开始
-            </button>
-          </div>
-          <div className="mt-2 flex justify-end gap-3 text-xs text-slate-400">
-            <button
-              onClick={() => {
-                setF({
-                  id: a.id,
-                  sort: a.sort,
-                  type: a.type,
-                  question: a.question,
-                  options: [...a.options, "", "", ""].slice(0, 4),
-                  correct_index: a.correct_index ?? 0,
-                  duration_sec: a.duration_sec,
-                });
-                setOpen(true);
-                window.scrollTo({ top: 0 });
-              }}
-            >
-              编辑
-            </button>
-            <button onClick={() => del(a.id)} className="text-red-400">
-              删除
-            </button>
-          </div>
+          ))}
         </div>
       ))}
     </div>

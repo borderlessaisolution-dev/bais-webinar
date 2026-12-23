@@ -129,7 +129,14 @@ class SupabaseStore implements Store {
     return (data as Activity) ?? null;
   }
   async upsertActivity(a: Omit<Activity, "id"> & { id?: string }) {
-    const { data, error } = await this.db.from("activities").upsert(a).select().single();
+    let { data, error } = await this.db.from("activities").upsert(a).select().single();
+    if (error && (error.code === "PGRST204" || /column/i.test(error.message))) {
+      // 还没跑 004：先不存讲解 / 日期
+      const { explanation: _e, day: _d, ...rest } = a;
+      void _e;
+      void _d;
+      ({ data, error } = await this.db.from("activities").upsert(rest).select().single());
+    }
     if (error) throw error;
     return data as Activity;
   }

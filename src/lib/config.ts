@@ -103,7 +103,6 @@ export const WEBINARS: Record<string, WebinarConfig> = {
         { icon: "book", title: "两大核心技术解析", text: "深入认识产后修复及女性生殖健康相关专业知识。" },
         { icon: "store", title: "门店项目应用", text: "了解女性健康项目的服务定位及门店发展方向。" },
         { icon: "chat", title: "现场互动答疑", text: "线上投票、互动抢答，Jessie 老师现场解答学习疑问。" },
-        { icon: "video", title: "课后复习资源", text: "出席学员可领取3支重点复习视频，方便课后回顾。" },
       ],
       features: ["免费线上直播", "两晚专业知识分享", "导师互动答疑", "了解正式培训课程"],
       speaker: {

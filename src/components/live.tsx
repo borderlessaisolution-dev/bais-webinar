@@ -11,7 +11,19 @@ export const TILES = [
   { bg: "bg-k-blue", shape: "◆" },
   { bg: "bg-k-yellow", shape: "●" },
   { bg: "bg-k-green", shape: "■" },
+  { bg: "bg-k-purple", shape: "★" },
 ];
+
+/** 公布答案后显示的讲解 / 参考答案 */
+export function Explain({ text, title = "老师讲解" }: { text?: string | null; title?: string }) {
+  if (!text) return null;
+  return (
+    <div className="mt-4 rounded-2xl border border-lilac bg-lavender/50 p-4">
+      <p className="mb-1 text-xs font-bold text-brand">💡 {title}</p>
+      <p className="whitespace-pre-line text-[15px] leading-relaxed text-slate-800">{text}</p>
+    </div>
+  );
+}
 
 export const EMOJIS = ["👍", "❤️", "😂", "👏", "🔥", "😮"];
 

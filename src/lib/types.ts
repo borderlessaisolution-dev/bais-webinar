@@ -1,4 +1,4 @@
-export type ActivityType = "poll" | "quiz";
+export type ActivityType = "poll" | "quiz" | "open";
 
 export type Activity = {
   id: string;
@@ -9,10 +9,14 @@ export type Activity = {
   correct_index: number | null;
   duration_sec: number;
   sort: number;
+  /** 公布答案时显示的讲解 / 参考答案 */
+  explanation?: string | null;
+  /** day1 / day2 */
+  day?: string | null;
 };
 
-/** 发给学员的题目（不含答案） */
-export type PublicActivity = Omit<Activity, "correct_index" | "webinar_slug" | "sort">;
+/** 发给学员的题目（不含答案、讲解） */
+export type PublicActivity = Omit<Activity, "correct_index" | "webinar_slug" | "sort" | "explanation">;
 
 export type LeaderRow = { id: string; name: string; score: number };
 
@@ -34,6 +38,15 @@ export type LiveState =
       phase: "question" | "reveal";
       correctIndex: number | null;
       counts: number[];
+      explanation?: string | null;
+    }
+  | {
+      kind: "open";
+      v: number;
+      activity: PublicActivity;
+      startedAt: number;
+      phase: "question" | "reveal";
+      explanation: string | null;
     }
   | { kind: "leaderboard"; v: number; top: LeaderRow[] };
 
