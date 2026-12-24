@@ -807,7 +807,9 @@ function QuestionDesk({
               )}
               {full.explanation && <p className="mt-1 whitespace-pre-line text-amber-900">{full.explanation}</p>}
               <p className="mt-1 text-[11px] text-amber-600">
-                {(state.kind === "quiz" || state.kind === "open") && state.phase === "reveal" ? "学员现在也看得到" : "只有你看得到，公布后学员才看到"}
+                {((state.kind === "quiz" || state.kind === "open") && state.phase === "reveal") || (state.kind === "poll" && state.closed)
+                  ? "学员现在也看得到"
+                  : "只有你看得到，公布后学员才看到"}
               </p>
             </div>
           )}

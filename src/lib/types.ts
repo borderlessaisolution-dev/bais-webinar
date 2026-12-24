@@ -29,6 +29,8 @@ export type LiveState =
       startedAt: number;
       closed: boolean;
       counts: number[];
+      /** 截止后显示的讲解 */
+      explanation?: string | null;
     }
   | {
       kind: "quiz";

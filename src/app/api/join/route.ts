@@ -19,6 +19,8 @@ export async function POST(req: Request) {
   if (!reg || reg.webinar_slug !== slug) return bad("找不到报名记录", 404);
 
   await s.markJoined(reg.id, currentDayKey((await getContent(slug)).days));
-  const lk = await livekitToken({ slug, identity: reg.id, name: reg.name, host: false });
+  // 每部设备 / 每个分页各用一个连线身份：同一个报名在两部手机打开，也不会把另一部踢掉
+  const device = crypto.randomUUID().slice(0, 8);
+  const lk = await livekitToken({ slug, identity: `${reg.id}~${device}`, name: reg.name, host: false });
   return NextResponse.json({ ...lk, name: reg.name, id: reg.id, pass: signAttendee(reg.id) });
 }

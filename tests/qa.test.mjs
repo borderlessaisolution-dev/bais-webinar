@@ -41,7 +41,11 @@ const command = async (action, args = {}) => {
   return r.json();
 };
 const { activities } = await (await bank(new Request("http://localhost/?slug=" + slug, { headers }))).json();
-const open = activities.find(a => a.type === "open");
+// The Lansidai bank is all multiple choice now; keep a test-only discussion question for the open-round rules.
+const open = activities.find(a => a.type === "open") ?? await s.upsertActivity({
+  webinar_slug: slug, type: "open", day: "day1", question: "测试讨论题", options: [], correct_index: null,
+  duration_sec: 30, sort: 999, explanation: "参考答案：这是测试用的参考答案。",
+});
 const quiz = activities.find(a => a.type === "quiz");
 async function start(a = open) {
   now += 40000;

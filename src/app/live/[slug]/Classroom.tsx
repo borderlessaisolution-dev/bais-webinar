@@ -401,11 +401,21 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
       🔊 点击开启声音
     </button>
   );
-  const connBadge = connState !== ConnectionState.Connected && (
-    <div className="absolute left-2 top-2 z-20 rounded bg-black/60 px-2 py-1 text-xs text-white">
-      {connState === ConnectionState.Reconnecting ? "网络重连中…" : "连接中…"}
-    </div>
-  );
+  const connBadge =
+    connState === ConnectionState.Disconnected ? (
+      <button
+        onClick={() => location.reload()}
+        className="absolute left-1/2 top-1/2 z-30 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white px-5 py-3 text-sm font-bold text-ink shadow-xl"
+      >
+        ⚠️ 连线中断了 · 点这里重新进入
+      </button>
+    ) : (
+      connState !== ConnectionState.Connected && (
+        <div className="absolute left-2 top-2 z-20 rounded bg-black/60 px-2 py-1 text-xs text-white">
+          {connState === ConnectionState.Reconnecting ? "网络重连中…" : "连接中…"}
+        </div>
+      )
+    );
   const toastEl = toast && (
     <div className="pop-in fixed left-1/2 top-16 z-[80] -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg">
       {toast}
@@ -628,7 +638,10 @@ function ActivityPanel({
         </div>
         <h3 className="mb-4 text-lg font-bold leading-snug">{a.question}</h3>
         {showResults ? (
-          <ResultBars options={a.options} counts={state.counts} mine={mine?.choice} />
+          <>
+            <ResultBars options={a.options} counts={state.counts} mine={mine?.choice} />
+            {state.closed && <Explain text={state.explanation} />}
+          </>
         ) : (
           <div className="space-y-2">
             {a.options.map((o, i) => (

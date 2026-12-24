@@ -66,7 +66,9 @@ export async function POST(req: Request) {
     const counts = await s.counts(cur.activity.id, cur.activity.options.length);
     answered = counts.reduce((a, c) => a + c, 0);
     if (cur.kind === "poll") {
-      next = { ...cur, v, counts, closed: cur.closed || action === "close" };
+      const closing = !cur.closed && action === "close";
+      const act = closing ? await s.getActivity(cur.activity.id) : null;
+      next = { ...cur, v, counts, closed: cur.closed || action === "close", ...(closing ? { explanation: act?.explanation ?? null } : {}) };
     } else if (action === "reveal") {
       const act = await s.getActivity(cur.activity.id);
       next = { ...cur, v, counts, phase: "reveal", correctIndex: act?.correct_index ?? null, explanation: act?.explanation ?? null };
