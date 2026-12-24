@@ -143,9 +143,13 @@ export function RegistrationList({ w, hostKey }: { w: WebinarConfig; hostKey: st
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1">
                 <p className="font-bold">{r.name}</p>
-                <a href={`https://wa.me/${r.phone}`} target="_blank" rel="noreferrer" className="text-sm font-medium text-emerald-600">
-                  +{r.phone}
-                </a>
+                {/^\d+$/.test(r.phone) ? (
+                  <a href={`https://wa.me/${r.phone}`} target="_blank" rel="noreferrer" className="text-sm font-medium text-emerald-600">
+                    +{r.phone}
+                  </a>
+                ) : (
+                  <span className="text-sm text-slate-400">（没留电话）</span>
+                )}
                 <p className="truncate text-xs text-slate-400">{r.email}</p>
               </div>
               <span className="shrink-0 text-[11px] text-slate-400">{fmtTime(r.created_at)}</span>
@@ -194,9 +198,13 @@ export function RegistrationList({ w, hostKey }: { w: WebinarConfig; hostKey: st
                 <td className="px-3 py-2 text-xs text-slate-400">{fmtTime(r.created_at)}</td>
                 <td className="px-3 py-2 font-medium">{r.name}</td>
                 <td className="px-3 py-2">
-                  <a href={`https://wa.me/${r.phone}`} target="_blank" rel="noreferrer" className="text-emerald-600 hover:underline">
-                    +{r.phone}
-                  </a>
+                  {/^\d+$/.test(r.phone) ? (
+                    <a href={`https://wa.me/${r.phone}`} target="_blank" rel="noreferrer" className="text-emerald-600 hover:underline">
+                      +{r.phone}
+                    </a>
+                  ) : (
+                    <span className="text-slate-400">（没留电话）</span>
+                  )}
                   <div className="text-xs text-slate-400">{r.email}</div>
                 </td>
                 <td className="px-3 py-2 text-xs">{r.occupation ?? "-"}</td>

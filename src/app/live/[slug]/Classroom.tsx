@@ -40,12 +40,19 @@ export default function Classroom({ w, c }: { w: WebinarConfig; c: Content }) {
   const [conn, setConn] = useState<Conn | null>(null);
   const [checking, setChecking] = useState(true);
   const [contact, setContact] = useState("");
+  // 团体免注册入场（例如 JB）：网址带 ?g=JB.xxxx
+  const [guest, setGuest] = useState<string | null>(null);
+  const [gName, setGName] = useState("");
+  const [gPhone, setGPhone] = useState("");
+  useEffect(() => {
+    setGuest(new URLSearchParams(location.search).get("g"));
+  }, []);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const now = useNowMs();
 
   const join = useCallback(
-    async (body: { pass?: string; contact?: string }) => {
+    async (body: { pass?: string; contact?: string; guest?: string; name?: string; phone?: string }) => {
       setBusy(true);
       setErr("");
       try {
@@ -89,6 +96,42 @@ export default function Classroom({ w, c }: { w: WebinarConfig; c: Content }) {
           </div>
           {checking ? (
             <p className="mt-8 text-white/70">正在进入教室…</p>
+          ) : guest ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                join({ guest, name: gName, phone: gPhone });
+              }}
+              className="mt-7 rounded-2xl bg-white p-5 text-slate-900"
+            >
+              <p className="mb-3 inline-block rounded-full bg-lavender px-3 py-1 text-xs font-bold text-brand">
+                🎟 {guest.split(".")[0]} 学员专用入口 · 不用先报名
+              </p>
+              <label className="block text-sm font-medium">
+                你的名字
+                <input
+                  required
+                  value={gName}
+                  onChange={(e) => setGName(e.target.value)}
+                  placeholder="例如：Amy Lim"
+                  className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-base outline-none focus:border-brand"
+                />
+              </label>
+              <label className="mt-3 block text-sm font-medium">
+                WhatsApp 号码 <span className="text-slate-400">（选填）</span>
+                <input
+                  value={gPhone}
+                  onChange={(e) => setGPhone(e.target.value)}
+                  inputMode="tel"
+                  placeholder="012-345 6789"
+                  className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-base outline-none focus:border-brand"
+                />
+              </label>
+              {err && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{err}</p>}
+              <button disabled={busy} className="mt-4 w-full rounded-xl bg-brand py-3.5 font-bold text-white disabled:opacity-60">
+                {busy ? "进入中…" : "进入直播教室"}
+              </button>
+            </form>
           ) : (
             <form
               onSubmit={(e) => {

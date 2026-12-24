@@ -478,6 +478,7 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
             </button>
           ))}
         </nav>
+        <GroupLink w={w} hostKey={hostKey} />
         <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {count} 人在线</span>
       </header>
 
@@ -886,6 +887,83 @@ function QuestionDesk({
     <div className="max-h-[62dvh] overflow-y-auto rounded-2xl bg-white p-4 shadow-sm lg:max-h-[58%] lg:shrink-0">
       <p className="mb-3 text-sm font-bold">⚡ 互动题目 · {dayLabel}</p>
       {body}
+    </div>
+  );
+}
+
+/** 团体免注册入场链接（例如 JB）：拿到链接的人填名字就能进教室 */
+function GroupLink({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
+  const [open, setOpen] = useState(false);
+  const [group, setGroup] = useState("JB");
+  const [link, setLink] = useState("");
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState(false);
+  async function make(e?: React.FormEvent) {
+    e?.preventDefault();
+    setErr("");
+    setCopied(false);
+    try {
+      const r = await api<{ path: string }>("/api/host/group-link", { slug: w.slug, group }, hostKey);
+      setLink(location.origin + r.path);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+  return (
+    <div className="relative">
+      <button
+        onClick={() => {
+          setOpen((x) => !x);
+          if (!link) make();
+        }}
+        className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold hover:bg-white/20"
+      >
+        🔗 免注册入场链接
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full z-50 mt-2 w-[340px] rounded-2xl bg-white p-4 text-slate-900 shadow-2xl">
+          <p className="text-sm font-bold">团体免注册入场链接</p>
+          <p className="mt-1 text-xs text-slate-500">
+            发给没在报名页注册的团体（例如 JB 的学生）。打开链接，只要填名字就能直接进教室，名单会标记这个团体。
+          </p>
+          <form onSubmit={make} className="mt-3 flex gap-2">
+            <input
+              value={group}
+              onChange={(e) => setGroup(e.target.value)}
+              placeholder="团体名称，例如 JB"
+              className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm uppercase outline-none focus:border-brand"
+            />
+            <button className="rounded-lg bg-brand px-3 py-2 text-sm font-bold text-white">产生</button>
+          </form>
+          {err && <p className="mt-2 text-xs text-red-600">{err}</p>}
+          {link && (
+            <>
+              <p className="mt-3 break-all rounded-lg bg-slate-50 p-2 font-mono text-[11px] text-slate-700">{link}</p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(link);
+                      setCopied(true);
+                    } catch {}
+                  }}
+                  className="flex-1 rounded-lg bg-slate-900 py-2 text-sm font-bold text-white"
+                >
+                  {copied ? "✅ 已复制" : "📋 复制链接"}
+                </button>
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(`📺 ${w.cohort} 直播课入场链接（点开填名字就能进）：\n${link}`)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-1 rounded-lg bg-emerald-600 py-2 text-center text-sm font-bold text-white"
+                >
+                  WhatsApp 分享
+                </a>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -21,6 +21,27 @@ export function verifyAttendee(pass: string | undefined | null): string | null {
   return a.length === b.length && timingSafeEqual(a, b) ? id : null;
 }
 
+/**
+ * 团体免注册入场码（例如 JB 分校）：JB.签名。
+ * 拿到链接的人只要填名字就能进教室，签名防止别人自己乱造团体名。
+ */
+export function normGroup(g: string) {
+  return g.trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+}
+export function groupCode(slug: string, group: string) {
+  const g = normGroup(group);
+  const sig = createHmac("sha256", SECRET()).update(`group:${slug}:${g}`).digest("base64url").slice(0, 10);
+  return `${g}.${sig}`;
+}
+export function verifyGroup(slug: string, code: string | undefined | null): string | null {
+  if (!code) return null;
+  const g = normGroup(String(code).split(".")[0] ?? "");
+  if (!g) return null;
+  const want = Buffer.from(groupCode(slug, g));
+  const got = Buffer.from(String(code));
+  return want.length === got.length && timingSafeEqual(want, got) ? g : null;
+}
+
 export function isHost(req: Request) {
   const key = req.headers.get("x-host-key");
   // 正式环境一定要设 HOST_KEY；本地没设时用 host123
