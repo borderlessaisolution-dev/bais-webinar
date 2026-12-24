@@ -28,6 +28,12 @@ export type Content = {
   speaker: { name: string; roles: string[]; photo?: string };
 };
 
+export type Deck = { key: string; label: string; dir: string; count: number };
+
+export function slideUrl(d: Deck, index: number) {
+  return `${d.dir}/${String(index + 1).padStart(2, "0")}.webp`;
+}
+
 export type WebinarConfig = {
   slug: string;
   brand: string;
@@ -44,6 +50,8 @@ export type WebinarConfig = {
   consultDisplay: string;
   posters: { desktop: string; mobile: string; og: string };
   theme: { primary: string; primaryDark: string; accent: string };
+  /** 直播投影片（PPT 转成的图片，放在 public/ 底下） */
+  decks: Deck[];
   /** 直播最后推的正式课程 */
   offer: {
     title: string;
@@ -123,6 +131,10 @@ export const WEBINARS: Record<string, WebinarConfig> = {
       og: "/posters/pc001-og.jpg",
     },
     theme: { primary: "#6b2fa0", primaryDark: "#3b1366", accent: "#c9a46b" },
+    decks: [
+      { key: "day1", label: "DAY 1 · 骨龄产后康复", dir: "/slides/lansidai/day1", count: 17 },
+      { key: "day2", label: "DAY 2 · 女性生殖健康与私密护理", dir: "/slides/lansidai/day2", count: 17 },
+    ],
     offer: {
       title: "蓝丝带女性健康管理 · 正式培训课程",
       subtitle: "从评估到实操，学会能直接用在门店的女性健康项目。",

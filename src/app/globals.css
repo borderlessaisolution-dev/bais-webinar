@@ -70,3 +70,27 @@ body {
 .live-dot {
   animation: pulseDot 1.2s infinite;
 }
+
+/* 弹幕：从右飘到左 */
+@keyframes danmaku {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-100vw - 100%));
+  }
+}
+.danmaku {
+  animation: danmaku 8.5s linear forwards;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.9), 0 0 1px rgb(0 0 0);
+  will-change: transform;
+}
+@keyframes chatIn {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+}
+.chat-in {
+  animation: chatIn 0.25s ease-out;
+}

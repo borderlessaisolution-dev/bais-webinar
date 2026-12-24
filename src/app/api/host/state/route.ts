@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { bad, isHost, toPublic } from "@/lib/server";
+import { bad, isHost, pushToRoom, toPublic } from "@/lib/server";
 import { store } from "@/lib/store";
 import { eligible, example, QA_SECONDS } from "@/lib/qa";
 import type { LiveState } from "@/lib/types";
@@ -86,5 +86,7 @@ export async function POST(req: Request) {
   }
 
   await s.setState(slug, next);
-  return NextResponse.json({ state: next, answered, now: Date.now() });
+  // 服务器直接推给全部学员（不靠老师浏览器的连线）
+  const pushed = await pushToRoom(slug, "state", next);
+  return NextResponse.json({ state: next, answered, now: Date.now(), pushed });
 }

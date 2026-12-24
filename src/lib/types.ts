@@ -77,7 +77,11 @@ export type Registration = {
   attendance?: Record<string, string>;
 };
 
-export type ChatMsg = { id: string; name: string; text: string; ts: number; host?: boolean; bot?: boolean };
+export type ChatMsg = { id: string; name: string; text: string; ts: number; host?: boolean; bot?: boolean; mine?: boolean };
+
+/** 投影片同步：deck = null 表示只放镜头 */
+export type SlideState = { deck: string | null; index: number; v: number };
+export const NO_SLIDE: SlideState = { deck: null, index: 0, v: 0 };
 
 export type CourseSession = {
   id: string;

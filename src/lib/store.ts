@@ -1,7 +1,9 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Content } from "./config";
-import type { Activity, LeaderRow, LiveState, Registration } from "./types";
+import type { Activity, LeaderRow, LiveState, Registration, SlideState } from "./types";
+
+const NO_SLIDE: SlideState = { deck: null, index: 0, v: 0 };
 
 /**
  * 数据层：正式环境用 Supabase；本地没设 SUPABASE_URL 时用内存（只供测试，重启就没了）。
@@ -20,6 +22,8 @@ export interface Store {
 
   getState(slug: string): Promise<LiveState>;
   setState(slug: string, s: LiveState): Promise<void>;
+  getSlide(slug: string): Promise<SlideState>;
+  setSlide(slug: string, s: SlideState): Promise<void>;
 
   claimAssistant(slug: string, current: LiveState): Promise<boolean>;
   answeredSince(slug: string, activityId: string, start: number): Promise<boolean>;
@@ -159,6 +163,19 @@ class SupabaseStore implements Store {
       .upsert({ webinar_slug: slug, state: s, updated_at: new Date().toISOString() });
     if (error) throw error;
   }
+  async getSlide(slug: string): Promise<SlideState> {
+    const { data, error } = await this.db.from("live_state").select("slide").eq("webinar_slug", slug).maybeSingle();
+    if (error) return NO_SLIDE; // 还没跑 005
+    return (data?.slide as SlideState) ?? NO_SLIDE;
+  }
+  async setSlide(slug: string, s: SlideState) {
+    const { data, error } = await this.db.from("live_state").update({ slide: s }).eq("webinar_slug", slug).select("webinar_slug");
+    if (error) throw error;
+    if (!data?.length) {
+      const r = await this.db.from("live_state").insert({ webinar_slug: slug, state: { kind: "idle", v: 0 }, slide: s });
+      if (r.error) throw r.error;
+    }
+  }
   async answeredSince(slug: string, id: string, start: number) {
     const { data, error } = await this.db.from("responses").select("id")
       .eq("webinar_slug", slug).eq("activity_id", id)
@@ -222,6 +239,7 @@ type Mem = {
   regs: Registration[];
   acts: Activity[];
   states: Record<string, LiveState>;
+  slides?: Record<string, SlideState>;
   resp: (Parameters<Store["addResponse"]>[0] & { created_at: number })[];
 };
 class MemoryStore implements Store {
@@ -289,6 +307,12 @@ class MemoryStore implements Store {
   }
   async setState(slug: string, s: LiveState) {
     this.m.states[slug] = s;
+  }
+  async getSlide(slug: string) {
+    return this.m.slides?.[slug] ?? NO_SLIDE;
+  }
+  async setSlide(slug: string, s: SlideState) {
+    (this.m.slides ??= {})[slug] = s;
   }
   async answeredSince(slug: string, id: string, start: number) {
     return this.m.resp.some(r => r.webinar_slug === slug && r.activity_id === id && r.created_at >= start);

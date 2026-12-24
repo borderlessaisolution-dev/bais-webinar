@@ -10,14 +10,19 @@ import {
   useRoomContext,
 } from "@livekit/components-react";
 import { ConnectionState, RoomEvent } from "livekit-client";
-import { scheduleStatus, type Content, type WebinarConfig } from "@/lib/config";
+import { scheduleStatus, slideUrl, type Content, type WebinarConfig } from "@/lib/config";
 import { BOT_NAMES, isQuestion, roundKey } from "@/lib/qa";
-import type { ChatMsg, LiveState } from "@/lib/types";
+import { NO_SLIDE, type ChatMsg, type LiveState, type SlideState } from "@/lib/types";
 import { api, dec, dmy, enc, loadPass, money, savePass, timeRange, useNowMs } from "@/lib/client";
 import {
   ChatInput,
   ChatList,
+  DanmakuLayer,
   FloaterLayer,
+  OverlayChat,
+  OverlayInput,
+  useDanmaku,
+  usePreload,
   Leaderboard,
   Explain,
   ResultBars,
@@ -148,11 +153,20 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   const connState = useConnectionState();
   const { canPlayAudio, startAudio } = useAudioPlayback(room);
   const [state, setState] = useState<LiveState>({ kind: "idle", v: 0 });
+  const [slide, setSlide] = useState<SlideState>(NO_SLIDE);
   const [offset, setOffset] = useState(0);
   const [count, setCount] = useState(0);
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [tab, setTab] = useState<"act" | "chat">("chat");
+  const [full, setFull] = useState(false);
+  const [danmakuOn, setDanmakuOn] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(true);
   const floaters = useFloaters();
+  const danmaku = useDanmaku();
+  const fullRef = useRef(false);
+  useEffect(() => {
+    fullRef.current = full;
+  }, [full]);
   const ansKey = `bais-ans-${w.slug}-${me.id}`;
   const [answers, setAnswers] = useState<Record<string, MyAnswer>>({});
   const [toast, setToast] = useState("");
@@ -184,52 +198,79 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
     if (s.v < cur.v) return; // 旧消息不理
     const key = (x: LiveState) => ("activity" in x ? x.activity.id + ":" + x.startedAt : x.kind);
     if (s.kind === "idle") setTab("chat");
-    else if (key(s) !== key(cur)) setTab("act"); // 新题目自动跳到互动 tab
+    else if (key(s) !== key(cur)) {
+      setTab("act"); // 新题目自动跳到互动 tab
+      setPanelOpen(true);
+    }
     stateRef.current = s;
     setState(s);
   }, []);
 
+  const slideRef = useRef(slide);
+  const applySlide = useCallback((s: SlideState) => {
+    if (!s || s.v < slideRef.current.v) return;
+    slideRef.current = s;
+    setSlide(s);
+  }, []);
+
   const fetchState = useCallback(async () => {
     const t0 = Date.now();
-    const r = await api<{ state: LiveState; offer: { open: boolean; v: number }; now: number }>(
+    const r = await api<{ state: LiveState; slide?: SlideState; offer: { open: boolean; v: number }; now: number }>(
       `/api/state?slug=${w.slug}`
     ).catch(() => null);
     if (!r) return;
     const rtt = Date.now() - t0;
     setOffset(r.now + rtt / 2 - Date.now());
     applyState(r.state);
+    if (r.slide) applySlide(r.slide);
     if (r.offer) applyOffer(r.offer);
-  }, [w.slug, applyState, applyOffer]);
+  }, [w.slug, applyState, applySlide, applyOffer]);
 
   useEffect(() => {
     fetchState();
     const upd = () => setCount(room.numParticipants);
     upd();
     const t = setInterval(upd, 3000);
+    // 保险：每 15 秒跟服务器核对一次；手机从背景回来也马上核对
+    const poll = setInterval(fetchState, 15000);
+    const vis = () => document.visibilityState === "visible" && fetchState();
+    document.addEventListener("visibilitychange", vis);
     room.on(RoomEvent.Reconnected, fetchState);
     room.on(RoomEvent.ParticipantConnected, upd).on(RoomEvent.ParticipantDisconnected, upd);
     return () => {
       clearInterval(t);
+      clearInterval(poll);
+      document.removeEventListener("visibilitychange", vis);
       room.off(RoomEvent.Reconnected, fetchState);
       room.off(RoomEvent.ParticipantConnected, upd).off(RoomEvent.ParticipantDisconnected, upd);
     };
   }, [room, fetchState]);
 
+  // 只听老师（identity=host）或服务器（没有 from）发的控制消息
+  const official = (m: { from?: { identity: string } }) => !m.from || m.from.identity === "host";
   useDataChannel("state", (m) => {
-    if (m.from?.identity !== "host") return; // 只听老师的
+    if (!official(m)) return;
     try {
       applyState(JSON.parse(dec.decode(m.payload)));
     } catch {}
   });
-
+  useDataChannel("slide", (m) => {
+    if (!official(m)) return;
+    try {
+      applySlide(JSON.parse(dec.decode(m.payload)));
+    } catch {}
+  });
   useDataChannel("offer", (m) => {
-    if (m.from?.identity !== "host") return;
+    if (!official(m)) return;
     try {
       applyOffer(JSON.parse(dec.decode(m.payload)));
     } catch {}
   });
 
-  const pushMsg = (m: ChatMsg) => setMsgs((c) => [...c.slice(-120), m]);
+  const pushMsg = (m: ChatMsg) => {
+    setMsgs((c) => [...c.slice(-120), m]);
+    if (fullRef.current) danmaku.add(m.text, { host: m.host, mine: m.mine, bot: m.bot });
+  };
   const lastBotId = useRef("");
   const chat = useDataChannel("chat", (m) => {
     try {
@@ -259,7 +300,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
     const current = stateRef.current;
     const round = isQuestion(current) ? roundKey(current) : undefined;
     chat.send(enc.encode(JSON.stringify({ id, text, round })), { reliable: true, topic: "chat" }).catch(() => {});
-    pushMsg({ id, text, name: me.name, ts: Date.now() });
+    pushMsg({ id, text, name: me.name, ts: Date.now(), mine: true });
   }
   function sendEmoji(e: string) {
     floaters.add(e);
@@ -299,26 +340,164 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
     }
   }
 
+  // ---- 全屏 ----
+  async function enterFull() {
+    setFull(true);
+    setPanelOpen(true);
+    try {
+      const el = document.documentElement;
+      if (!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
+      // 手机自动转横屏（Android 支持；iPhone 自己转手机就好）
+      await (screen.orientation as unknown as { lock?: (o: string) => Promise<void> })?.lock?.("landscape");
+    } catch {}
+  }
+  function exitFull() {
+    setFull(false);
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+    } catch {}
+  }
+  useEffect(() => {
+    const on = () => {
+      if (!document.fullscreenElement) setFull(false);
+    };
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+
+  // ---- 投影片 ----
+  const deck = w.decks.find((d) => d.key === slide.deck) ?? null;
+  const slideSrc = deck ? slideUrl(deck, slide.index) : null;
+  usePreload(deck ? [slideUrl(deck, Math.min(deck.count - 1, slide.index + 1)), slideUrl(deck, Math.min(deck.count - 1, slide.index + 2))] : []);
+
   // 抢答还没公布前，不把这题的分数算进总分（不然学员会提早知道对错）
   const hiddenId = state.kind === "quiz" && state.phase === "question" ? state.activity.id : null;
   const total = Object.entries(answers).reduce((s, [id, a]) => s + (id === hiddenId ? 0 : a.points || 0), 0);
   const hasAct = state.kind !== "idle";
-  const demo = isQuestion(state) ? msgs.find(m => m.bot && m.id === "qa:" + roundKey(state)) : null;
+  const actLabel =
+    state.kind === "leaderboard" ? "🏆 排行榜" : state.kind === "poll" ? "📊 投票" : state.kind === "open" ? "💬 讨论题" : "⚡ 抢答";
+  const demo = isQuestion(state) ? msgs.find((m) => m.bot && m.id === "qa:" + roundKey(state)) : null;
+  const demoEl = demo && (
+    <p role="status" className="mb-3 rounded-xl bg-lavender/50 p-3 text-sm text-slate-800">
+      <b className="text-brand">🤖 机器人 · {demo.name} </b>
+      {demo.text}
+    </p>
+  );
+  const panel = (
+    <ActivityPanel timedOpen={w.slug === "lansidai"} state={state} offset={offset} answers={answers} onAnswer={answer} meId={me.id} total={total} />
+  );
+  const dayTitle =
+    nowMs === null
+      ? c.titleLines.join("")
+      : (() => {
+          const st = scheduleStatus(c.days, nowMs);
+          return `${st.day.label} · ${st.day.theme}`;
+        })();
+  const audioBtn = !canPlayAudio && (
+    <button
+      onClick={startAudio}
+      className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white px-5 py-3 font-bold text-ink shadow-xl"
+    >
+      🔊 点击开启声音
+    </button>
+  );
+  const connBadge = connState !== ConnectionState.Connected && (
+    <div className="absolute left-2 top-2 z-20 rounded bg-black/60 px-2 py-1 text-xs text-white">
+      {connState === ConnectionState.Reconnecting ? "网络重连中…" : "连接中…"}
+    </div>
+  );
+  const toastEl = toast && (
+    <div className="pop-in fixed left-1/2 top-16 z-[80] -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg">
+      {toast}
+    </div>
+  );
 
+  /* ================= 全屏（像 FB 直播） ================= */
+  if (full) {
+    return (
+      <div className="fixed inset-0 z-50 overflow-hidden bg-black text-white">
+        <div className="absolute inset-0">
+          <Stage slide={slideSrc} fill />
+        </div>
+        <FloaterLayer items={floaters.items} />
+        {danmakuOn && <DanmakuLayer items={danmaku.items} />}
+        {audioBtn}
+        {connBadge}
+
+        {/* 上方 */}
+        <div className="absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/70 to-transparent px-3 pb-6 pt-[max(env(safe-area-inset-top),8px)]">
+          <span className="flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-xs font-bold">
+            <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" /> LIVE
+          </span>
+          <p className="min-w-0 flex-1 truncate text-sm font-semibold">{dayTitle}</p>
+          <span className="rounded-full bg-black/40 px-2.5 py-1 text-xs tabular-nums">👀 {Math.max(count, 1)}</span>
+          <span className="rounded-full bg-gold px-2.5 py-1 text-xs font-bold text-ink tabular-nums">⭐ {total}</span>
+          <button
+            onClick={() => setDanmakuOn((x) => !x)}
+            className={`rounded-full px-2.5 py-1 text-xs font-bold ${danmakuOn ? "bg-white text-ink" : "bg-black/40 text-white/70"}`}
+          >
+            弹 {danmakuOn ? "开" : "关"}
+          </button>
+          <button onClick={exitFull} className="rounded-full bg-black/40 px-3 py-1 text-xs font-bold" aria-label="退出全屏">
+            ✕ 退出全屏
+          </button>
+        </div>
+
+        {/* 报名正式课程 */}
+        {offer.open && (
+          <button
+            onClick={() => setSheet(true)}
+            className="absolute right-3 top-[calc(max(env(safe-area-inset-top),8px)+44px)] z-10 rounded-full bg-gold px-4 py-2 text-sm font-extrabold text-ink shadow-lg"
+          >
+            🎓 立即报名正式课程
+          </button>
+        )}
+
+        {/* 题目：横屏在右边，直屏在下面 */}
+        {hasAct &&
+          (panelOpen ? (
+            <div className="pop-in absolute z-10 overflow-y-auto rounded-2xl bg-white/95 p-4 text-slate-900 shadow-2xl backdrop-blur landscape:bottom-3 landscape:right-3 landscape:top-[calc(max(env(safe-area-inset-top),8px)+92px)] landscape:w-[min(380px,44vw)] portrait:inset-x-2 portrait:bottom-[68px] portrait:max-h-[58%]">
+              <button
+                onClick={() => setPanelOpen(false)}
+                className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full bg-slate-100 text-xs text-slate-500"
+                aria-label="缩小"
+              >
+                ▾
+              </button>
+              <div className="landscape:hidden">{demoEl}</div>
+              {panel}
+            </div>
+          ) : (
+            <button
+              onClick={() => setPanelOpen(true)}
+              className="pop-in absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full bg-amber-400 px-4 py-2.5 text-sm font-extrabold text-ink shadow-xl"
+            >
+              {actLabel} · 点开作答
+            </button>
+          ))}
+
+        {/* 左下：聊天 + 输入 */}
+        <div className="absolute bottom-0 left-0 z-10 flex w-[min(440px,100%)] flex-col gap-2 p-3 pb-[max(env(safe-area-inset-bottom),12px)]">
+          <div className={hasAct && panelOpen ? "portrait:hidden" : ""}>
+            <OverlayChat msgs={msgs} />
+          </div>
+          <OverlayInput onSend={sendChat} onEmoji={sendEmoji} />
+        </div>
+
+        {offer.open && sheet && <OfferSheet w={w} onClose={() => setSheet(false)} />}
+        {toastEl}
+      </div>
+    );
+  }
+
+  /* ================= 一般画面 ================= */
   return (
-    <div className="mx-auto flex h-dvh max-w-6xl flex-col bg-white md:grid md:grid-cols-[1fr_360px] md:grid-rows-[auto_1fr]">
+    <div className="mx-auto flex h-dvh max-w-[1680px] flex-col bg-white md:grid md:grid-cols-[1fr_380px] md:grid-rows-[auto_1fr]">
       {/* Header */}
       <header className="flex items-center gap-2 bg-ink px-3 py-2 text-white md:col-span-2">
         <div className="min-w-0 flex-1">
           <p className="truncate text-[11px] text-white/60">{c.eventName}</p>
-          <p className="truncate text-sm font-semibold">
-            {nowMs === null
-              ? c.titleLines.join("")
-              : (() => {
-                  const st = scheduleStatus(c.days, nowMs);
-                  return `${st.day.label} · ${st.day.theme}`;
-                })()}
-          </p>
+          <p className="truncate text-sm font-semibold">{dayTitle}</p>
         </div>
         <span className="flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-xs font-bold">
           <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" /> LIVE
@@ -327,24 +506,20 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
         <span className="rounded-full bg-gold px-2.5 py-1 text-xs font-bold text-ink tabular-nums">⭐ {total}</span>
       </header>
 
-      {/* 左边：画面 + 互动 */}
+      {/* 左边：画面（手机还有互动 / 聊天） */}
       <section className="flex min-h-0 flex-col md:overflow-y-auto">
         <div className="relative">
-          <Stage compact={hasAct && tab === "act"} />
-          <FloaterLayer items={floaters.items} />
-          {!canPlayAudio && (
+          <Stage slide={slideSrc} compact={hasAct && tab === "act"}>
+            <FloaterLayer items={floaters.items} />
             <button
-              onClick={startAudio}
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white px-5 py-3 font-bold text-ink shadow-xl"
+              onClick={enterFull}
+              className="absolute bottom-2 left-2 z-10 flex items-center gap-1 rounded-full bg-black/60 px-3 py-1.5 text-xs font-bold text-white backdrop-blur hover:bg-black/80"
             >
-              🔊 点击开启声音
+              ⛶ 全屏
             </button>
-          )}
-          {connState !== ConnectionState.Connected && (
-            <div className="absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs text-white">
-              {connState === ConnectionState.Reconnecting ? "网络重连中…" : "连接中…"}
-            </div>
-          )}
+            {audioBtn}
+            {connBadge}
+          </Stage>
         </div>
 
         {/* 手机：互动/聊天 tab */}
@@ -352,7 +527,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
           <div className="flex border-b border-slate-200 text-sm font-semibold md:hidden">
             {(
               [
-                ["act", state.kind === "leaderboard" ? "🏆 排行榜" : state.kind === "poll" ? "📊 投票" : state.kind === "open" ? "💬 讨论题" : "⚡ 抢答"],
+                ["act", actLabel],
                 ["chat", "💬 聊天"],
               ] as const
             ).map(([k, l]) => (
@@ -368,31 +543,30 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
         )}
 
         {hasAct && (
-          <div className={`${tab === "act" ? "flex-1" : "hidden"} min-h-0 overflow-y-auto p-4 md:block md:flex-none`}>
-            {demo && (
-              <p role="status" className="mb-3 rounded-xl bg-lavender/50 p-3 text-sm md:hidden">
-                <b className="text-brand">🤖 机器人 · {demo.name} </b>{demo.text}
-              </p>
-            )}
-            <ActivityPanel timedOpen={w.slug === "lansidai"} state={state} offset={offset} answers={answers} onAnswer={answer} meId={me.id} total={total} />
+          <div className={`${tab === "act" ? "flex-1" : "hidden"} min-h-0 overflow-y-auto p-4 md:hidden`}>
+            {demoEl}
+            {panel}
           </div>
         )}
         {!hasAct && (
-          <div className="hidden p-6 text-center text-sm text-slate-400 md:block">老师出题时，题目会出现在这里 ⚡</div>
+          <p className="hidden p-6 text-center text-sm text-slate-400 md:block">
+            老师出题时，题目会出现在右边 ⚡ · 按左下角「⛶ 全屏」可以看大画面 + 弹幕
+          </p>
         )}
 
         {/* 手机版聊天 */}
         <div className={`${!hasAct || tab === "chat" ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:hidden`}>
           <ChatList msgs={msgs} />
         </div>
-        {offer.open && <OfferBanner w={w} onOpen={() => setSheet(true)} />}
         <div className="md:hidden">
+          {offer.open && <OfferBanner w={w} onOpen={() => setSheet(true)} />}
           <ChatInput onSend={sendChat} onEmoji={sendEmoji} />
         </div>
       </section>
 
-      {/* 桌面版聊天 */}
+      {/* 桌面版：题目在上，聊天在下 */}
       <aside className="hidden min-h-0 flex-col border-l border-slate-200 md:flex">
+        {hasAct && <div className="max-h-[64%] shrink-0 overflow-y-auto border-b-4 border-brand/20 p-4">{panel}</div>}
         <p className="border-b border-slate-100 px-3 py-2 text-sm font-semibold">💬 聊天室</p>
         <div className="flex min-h-0 flex-1 flex-col">
           <ChatList msgs={msgs} />
@@ -402,12 +576,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
       </aside>
 
       {offer.open && sheet && <OfferSheet w={w} onClose={() => setSheet(false)} />}
-
-      {toast && (
-        <div className="pop-in fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg">
-          {toast}
-        </div>
-      )}
+      {toastEl}
     </div>
   );
 }
@@ -586,7 +755,7 @@ function OfferBanner({ w, onOpen }: { w: WebinarConfig; onOpen: () => void }) {
 function OfferSheet({ w, onClose }: { w: WebinarConfig; onClose: () => void }) {
   const o = w.offer;
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 md:items-center" onClick={onClose}>
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 text-slate-900 md:items-center" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
         className="pop-in w-full max-w-md rounded-t-3xl bg-white p-6 pb-[max(env(safe-area-inset-bottom),24px)] md:rounded-3xl"

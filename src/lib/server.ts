@@ -1,6 +1,6 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "crypto";
-import { AccessToken } from "livekit-server-sdk";
+import { AccessToken, DataPacket_Kind, RoomServiceClient } from "livekit-server-sdk";
 import { NextResponse } from "next/server";
 import type { Activity, PublicActivity } from "./types";
 
@@ -55,6 +55,26 @@ export async function livekitToken(opts: {
     token: await at.toJwt(),
     url: process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880",
   };
+}
+
+/**
+ * 由服务器直接把消息推给教室里所有人（不靠老师浏览器的连线）。
+ * 老师网络不稳、开了两个控制台、或手机锁屏，学员一样收得到题目 / 投影片。
+ */
+export async function pushToRoom(slug: string, topic: string, payload: unknown) {
+  const url = (process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880").replace(/^ws/, "http");
+  const rs = new RoomServiceClient(url, process.env.LIVEKIT_API_KEY || "devkey", process.env.LIVEKIT_API_SECRET || "secret");
+  const data = new TextEncoder().encode(JSON.stringify(payload));
+  try {
+    await Promise.race([
+      rs.sendData(roomName(slug), data, DataPacket_Kind.RELIABLE, { topic }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 3000)),
+    ]);
+    return true;
+  } catch (e) {
+    console.error("pushToRoom", topic, (e as Error).message);
+    return false;
+  }
 }
 
 export function toPublic(a: Activity): PublicActivity {

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 const adapters = new Map([
   ["server-only", ""],
   ["next/server", "export const NextResponse = Response"],
-  ["livekit-server-sdk", "export class AccessToken {}"],
+  ["livekit-server-sdk", "export class AccessToken {} export class RoomServiceClient { async sendData() {} } export const DataPacket_Kind = { RELIABLE: 0 }"],
   ["@supabase/supabase-js", "export function createClient(){ throw Error('unexpected db call') }"],
 ]);
 registerHooks({ resolve(id, context, next) {

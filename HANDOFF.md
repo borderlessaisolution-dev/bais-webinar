@@ -1,6 +1,6 @@
 # BAIS Webinar — 交接文件（Handoff）
 
-更新：2026-12-24 · 最新 commit `6fbb99a`（main）
+更新：2026-12-24（下午）
 
 ## 1. 这是什么
 
@@ -39,6 +39,7 @@
   - 页面内容缓存：`"use cache"` + `cacheTag("content-<slug>")`，保存后 `revalidateTag(tag,{expire:0})` + `revalidatePath`
 - **Supabase** Postgres（服务端用 secret/service-role key；RLS 已开、无 policy，所以只能从服务端访问）。没有设 env 时自动用内存 store（本地测试方便）
 - **LiveKit Cloud**：老师 identity 固定 `host` 发布影音；学员只订阅。互动走 data channel，topic：`state` / `chat` / `react` / `offer`
+- **同步方式**：老师按任何动作（出题、公布、换投影片、开报名），服务器都会用 LiveKit RoomService `sendData` 直接推给全部学员（`pushToRoom`），老师浏览器也会再送一次；学员每 15 秒 + 手机回到前台时再跟 `/api/state` 核对。所以老师网络不稳、开了两个控制台，学员也不会漏
 - 学员凭证、订单凭证：HMAC 签名（`APP_SECRET`）；老师 API 用 header `x-host-key`
 - 付款：Stripe Checkout（REST + webhook 验签）或 `PAYMENT_PROVIDER=mock` 测试付款页
 - Meta Pixel：PageView + Lead（eventID `reg-<id>`，localStorage 去重，不传个资 / 健康资料）；报名时记录 UTM / fbclid / referrer
@@ -55,14 +56,16 @@ src/lib/server.ts      签凭证、isHost、LiveKit token、toPublic（不外泄
 src/lib/commerce.ts    正式课程、场次、订单
 src/lib/payments.ts    Stripe / mock
 src/app/w/[slug]/      报名页（海报、倒数、表单、成功页、Pixel）
-src/app/live/[slug]/   学员直播教室（Classroom.tsx）
-src/app/host/[slug]/   老师控制台（Host.tsx：互动控制 / 题库 / 课程报名 / 名单 / 页面内容）
+src/app/live/[slug]/   学员直播教室（Classroom.tsx：投影片同步、全屏 + 弹幕 + 左下聊天）
+src/app/host/[slug]/   老师控制台（Host.tsx：🎬 直播 = 一人操作台：镜头、投影片翻页、出题；另有题库 / 报名 / 名单 / 页面）
+public/slides/lansidai/day1|day2/NN.webp  两晚的 PPT（各 17 张，1600×900），在 config.ts 的 decks 设定
+src/app/api/host/slide/route.ts  老师换投影片 → 存 live_state.slide + 服务器推给全部学员
 src/app/admin/[slug]/  独立报名名单页
 src/components/live.tsx         Stage、浮动表情、聊天、计时圈、结果条、排行榜、讲解框
 src/components/Registrations.tsx 名单（统计、筛选、搜索、CSV、wa.me 链接）
 src/app/api/host/state/route.ts  老师开题 / 公布答案 / 关闭 → 更新 live_state 并广播
 src/app/api/answer/route.ts      学员作答（只接受 poll / quiz）
-supabase/*.sql          数据库 schema：schema.sql → 002 → 003 → 004（四个都已在正式库跑过）
+supabase/*.sql          数据库 schema：schema.sql → 002 → 003 → 004 → 005（全部已在正式库跑过）
 docs/whatsapp-community-templates.md  WhatsApp 群公告模板（两晚）
 ```
 
@@ -77,6 +80,8 @@ docs/whatsapp-community-templates.md  WhatsApp 群公告模板（两晚）
 - 题库（lansidai）：10 题，**每题 30 秒**
   - DAY 1：Q1 讨论题 / Q2 抢答（会·不会，答案「会」）/ Q3 抢答 5 选 1（答案「以上都有可能」）/ Q4 抢答（对·不对，答案「不对」）/ Q5 讨论题
   - DAY 2：Q1–Q5 讨论题（都附答案）
+- lansidai 的题目 30 秒一轮（时间到自动公布）；前 10 秒没人回答时，聊天区会出现一则标明「🤖 机器人」的示范作答，不计分（`src/lib/qa.ts`，测试 `tests/qa.test.mjs`）
+- 老师控制台快捷键（也适用翻页笔）：→ / PageDown 下一张、← / PageUp 上一张、Q 出下一题、A 公布答案、Esc 收起题目
 - 讨论题（type `open`）：学员在聊天室打答案，老师按「公布参考答案」显示讲解；抢答（`quiz`）时间到自动公布，显示对错 + 讲解
 - webinar_content：目前没有覆盖，报名页用 config 预设（「课后复习资源」卡片已拿掉）
 - 报名名单里有一笔测试资料「TEST Claude（测试可删）」，电话 0100000001，可以删

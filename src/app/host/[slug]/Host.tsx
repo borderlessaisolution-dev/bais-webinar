@@ -3,14 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LiveKitRoom,
+  useConnectionState,
   useDataChannel,
   useLocalParticipant,
   useRoomContext,
 } from "@livekit/components-react";
 import { BOT_NAMES, QuietRound, botMessage, isQuestion, roundKey } from "@/lib/qa";
-import { ConnectionState, RoomEvent } from "livekit-client";
-import { scheduleStatus, type Content, type WebinarConfig } from "@/lib/config";
-import type { Activity, ChatMsg, LiveState, Order, SessionAvail } from "@/lib/types";
+import { ConnectionState, DisconnectReason, RoomEvent } from "livekit-client";
+import { currentDayKey, scheduleStatus, slideUrl, type Content, type Deck, type WebinarConfig } from "@/lib/config";
+import { NO_SLIDE, type Activity, type ChatMsg, type LiveState, type Order, type SessionAvail, type SlideState } from "@/lib/types";
 import { api, dec, enc, fmtDate, fromLocalInput, money, toLocalInput, useNowMs } from "@/lib/client";
 import { ICON_NAMES } from "@/components/icons";
 import { RegistrationList } from "@/components/Registrations";
@@ -24,6 +25,7 @@ import {
   TILES,
   TimerRing,
   useFloaters,
+  usePreload,
   useRemaining,
 } from "@/components/live";
 
@@ -91,17 +93,18 @@ export default function Host({ w, c }: { w: WebinarConfig; c: Content }) {
 function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: string }) {
   const nowMs = useNowMs();
   const room = useRoomContext();
+  const connState = useConnectionState();
   const { localParticipant, isCameraEnabled, isMicrophoneEnabled, isScreenShareEnabled } = useLocalParticipant();
   const [state, setState] = useState<LiveState>({ kind: "idle", v: 0 });
   const [answered, setAnswered] = useState(0);
   const [hostCounts, setHostCounts] = useState<number[] | null>(null);
   const [acts, setActs] = useState<Activity[]>([]);
-  const [lastId, setLastId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"ctrl" | "bank" | "sales" | "regs" | "content">("ctrl");
+  const [tab, setTab] = useState<"live" | "bank" | "sales" | "regs" | "content">("live");
   const [offer, setOffer] = useState({ open: false, v: 0 });
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [count, setCount] = useState(0);
   const [mediaErr, setMediaErr] = useState("");
+  const [kicked, setKicked] = useState(false);
   const floaters = useFloaters();
   const busy = useRef(false);
   const quiet = useRef(new QuietRound());
@@ -109,7 +112,9 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   const offsetRef = useRef(0);
   const nextBot = useRef(0);
   useEffect(() => {
-    try { nextBot.current = Number(localStorage.getItem("qa-next-" + w.slug)) || 0; } catch {}
+    try {
+      nextBot.current = Number(localStorage.getItem("qa-next-" + w.slug)) || 0;
+    } catch {}
     const stop = () => quiet.current.stop();
     room.on(RoomEvent.Reconnecting, stop).on(RoomEvent.Disconnected, stop);
     return () => {
@@ -118,12 +123,41 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
     };
   }, [room, w.slug]);
 
+  // 今晚是哪一天（决定投影片 + 题目）
+  const [day, setDay] = useState<string>(() => {
+    const k = currentDayKey(c.days);
+    return c.days.some((d) => d.key === k) ? k : c.days[0]?.key ?? "";
+  });
+
+  // 出过的题（存在这台电脑，重新整理也记得）
+  const startedKey = `bais-started-${w.slug}`;
+  const [started, setStarted] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      setStarted(JSON.parse(localStorage.getItem(startedKey) || "[]"));
+    } catch {}
+  }, [startedKey]);
+  const markStarted = (id: string) =>
+    setStarted((cur) => {
+      const n = cur.includes(id) ? cur : [...cur, id];
+      try {
+        localStorage.setItem(startedKey, JSON.stringify(n));
+      } catch {}
+      return n;
+    });
+  const clearStarted = () => {
+    setStarted([]);
+    try {
+      localStorage.removeItem(startedKey);
+    } catch {}
+  };
+
   const loadActs = useCallback(async () => {
     const r = await api<{ activities: Activity[] }>(`/api/host/activities?slug=${w.slug}`, undefined, hostKey);
     setActs(r.activities);
   }, [w.slug, hostKey]);
 
-  // ---- 广播 ----
+  // ---- 广播（老师浏览器直接送 = 最快；服务器也会再送一次 = 保险） ----
   const stateCh = useDataChannel("state");
   const sendRef = useRef(stateCh.send);
   useEffect(() => {
@@ -148,6 +182,50 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
     [w.slug, hostKey]
   );
 
+  // ---- 投影片 ----
+  const [slide, setSlide] = useState<SlideState>(NO_SLIDE);
+  const slideRef = useRef(slide);
+  const slideCh = useDataChannel("slide");
+  const slideSend = useRef(slideCh.send);
+  useEffect(() => {
+    slideSend.current = slideCh.send;
+  });
+  const pendingSlide = useRef<SlideState | null>(null);
+  const savedV = useRef(0);
+  const slideQueue = useRef<Promise<void>>(Promise.resolve());
+  const goSlide = useCallback(
+    (deckKey: string | null, index: number) => {
+      const d = w.decks.find((x) => x.key === deckKey) ?? null;
+      const s: SlideState = { deck: d?.key ?? null, index: d ? Math.max(0, Math.min(d.count - 1, index)) : 0, v: Date.now() };
+      const cur = slideRef.current;
+      if (cur.deck === s.deck && cur.index === s.index) return;
+      slideRef.current = s;
+      setSlide(s);
+      slideSend.current(enc.encode(JSON.stringify(s)), { reliable: true, topic: "slide" }).catch(() => {});
+      // 存到服务器（连按很多下只存最后一张）
+      pendingSlide.current = s;
+      slideQueue.current = slideQueue.current.then(async () => {
+        const p = pendingSlide.current;
+        if (!p || p.v <= savedV.current) return;
+        savedV.current = p.v;
+        await api("/api/host/slide", { slug: w.slug, ...p }, hostKey).catch(() => {});
+      });
+    },
+    [w.decks, w.slug, hostKey]
+  );
+  const deck = w.decks.find((d) => d.key === slide.deck) ?? null;
+  const shownDeck = deck ?? w.decks.find((d) => d.key === day) ?? w.decks[0] ?? null;
+  const slideSrc = deck ? slideUrl(deck, slide.index) : null;
+  usePreload(shownDeck ? Array.from({ length: shownDeck.count }, (_, i) => slideUrl(shownDeck, i)) : []);
+  const stepSlide = useCallback(
+    (delta: number) => {
+      const cur = slideRef.current;
+      if (cur.deck) goSlide(cur.deck, cur.index + delta);
+      else if (shownDeck) goSlide(shownDeck.key, 0);
+    },
+    [goSlide, shownDeck]
+  );
+
   // 所有动作排队一个一个做，避免「刷新票数」和「开始下一题」互相盖掉
   const queue = useRef<Promise<void>>(Promise.resolve());
   const stateRef = useRef(state);
@@ -167,15 +245,15 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
             offsetRef.current = r.now - Date.now();
             setOffset(offsetRef.current);
           }
-          if (action === "start" && w.slug === "lansidai" && room.state === ConnectionState.Connected)
-            quiet.current.start(r.state);
+          if (action === "start" && w.slug === "lansidai" && room.state === ConnectionState.Connected) quiet.current.start(r.state);
           setAnswered(r.answered);
           if (action === "start") setHostCounts(null);
           if (r.hostCounts) setHostCounts(r.hostCounts);
           if (r.state.v !== stateRef.current.v) broadcast(r.state);
           stateRef.current = r.state;
           setState(r.state);
-          if (action === "start" && activityId) setLastId(activityId);
+          if (action === "start" && activityId) markStarted(activityId);
+          if (action === "reset") clearStarted();
         } catch (e) {
           console.error(e);
         } finally {
@@ -185,28 +263,41 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
       queue.current = queue.current.then(run);
       return queue.current;
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [w.slug, hostKey, broadcast, room]
   );
 
   useEffect(() => {
     loadActs();
     act("refresh");
-    api<{ offer: { open: boolean; v: number } }>(`/api/state?slug=${w.slug}`).then((r) => r.offer && setOffer(r.offer)).catch(() => {});
+    api<{ offer: { open: boolean; v: number }; slide?: SlideState }>(`/api/state?slug=${w.slug}`)
+      .then((r) => {
+        if (r.offer) setOffer(r.offer);
+        if (r.slide && r.slide.v > slideRef.current.v) {
+          slideRef.current = r.slide;
+          setSlide(r.slide);
+          if (r.slide.deck) setDay(r.slide.deck);
+        }
+      })
+      .catch(() => {});
     const upd = () => setCount(Math.max(0, room.numParticipants - 1));
     upd();
     const t = setInterval(upd, 3000);
-    room.on(RoomEvent.ParticipantConnected, upd).on(RoomEvent.ParticipantDisconnected, upd);
+    const onDisc = (reason?: DisconnectReason) => {
+      if (reason === DisconnectReason.DUPLICATE_IDENTITY) setKicked(true);
+    };
+    room.on(RoomEvent.ParticipantConnected, upd).on(RoomEvent.ParticipantDisconnected, upd).on(RoomEvent.Disconnected, onDisc);
     return () => {
       clearInterval(t);
-      room.off(RoomEvent.ParticipantConnected, upd).off(RoomEvent.ParticipantDisconnected, upd);
+      room.off(RoomEvent.ParticipantConnected, upd).off(RoomEvent.ParticipantDisconnected, upd).off(RoomEvent.Disconnected, onDisc);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ---- 进行中：每 2 秒刷新票数；时间到自动截止 / 公布 ----
   const remaining = useRemaining(state, offset);
-  const timing = (state.kind === "poll" && !state.closed) ||
-    (isQuestion(state) && (state.kind === "quiz" || w.slug === "lansidai"));
+  const timing =
+    (state.kind === "poll" && !state.closed) || (isQuestion(state) && (state.kind === "quiz" || w.slug === "lansidai"));
   const start = "startedAt" in state ? state.startedAt : null;
   const refreshCounts = timing && state.kind !== "open";
   useEffect(() => {
@@ -222,15 +313,25 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
     async function finish() {
       const cur = stateRef.current;
       if (stopped || !("activity" in cur) || cur.startedAt !== start) return;
-      if (busy.current) { t = setTimeout(finish, 500); return; }
+      if (busy.current) {
+        t = setTimeout(finish, 500);
+        return;
+      }
       await act(cur.kind === "poll" ? "close" : "reveal", undefined, cur.startedAt);
       // Retry a failed request, but never carry a timeout into the next round.
       const latest = stateRef.current;
-      if (!stopped && "startedAt" in latest && latest.startedAt === start &&
-          (latest.kind === "poll" ? !latest.closed : latest.phase === "question"))
+      if (
+        !stopped &&
+        "startedAt" in latest &&
+        latest.startedAt === start &&
+        (latest.kind === "poll" ? !latest.closed : latest.phase === "question")
+      )
         t = setTimeout(finish, 1500);
     }
-    return () => { stopped = true; clearTimeout(t); };
+    return () => {
+      stopped = true;
+      clearTimeout(t);
+    };
   }, [timing, remaining, start, state.kind, w.slug, act]);
 
   // ---- 聊天 / 表情 ----
@@ -249,29 +350,29 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   });
   const key = isQuestion(state) ? roundKey(state) : "";
   const sendBot = useRef(chat.send);
-  useEffect(() => { sendBot.current = chat.send; });
+  useEffect(() => {
+    sendBot.current = chat.send;
+  });
   useEffect(() => {
     if (!key || w.slug !== "lansidai") return;
     const watcher = quiet.current;
     return watcher.schedule(
-      () => !busy.current && room.state === ConnectionState.Connected &&
-        watcher.canSend(stateRef.current, key, Date.now() + offsetRef.current),
+      () => !busy.current && room.state === ConnectionState.Connected && watcher.canSend(stateRef.current, key, Date.now() + offsetRef.current),
       async () => {
-        const { text } = await api<{ text: string | null }>("/api/host/state",
-          { slug: w.slug, action: "assistant", key }, hostKey);
+        const { text } = await api<{ text: string | null }>("/api/host/state", { slug: w.slug, action: "assistant", key }, hostKey);
         return text;
       },
       async (text) => {
         const msg = botMessage(key, nextBot.current, text, Date.now());
-        await sendBot.current(enc.encode(JSON.stringify({ ...msg, round: key })),
-          { reliable: true, topic: "chat" });
+        await sendBot.current(enc.encode(JSON.stringify({ ...msg, round: key })), { reliable: true, topic: "chat" });
         nextBot.current = (nextBot.current + 1) % BOT_NAMES.length;
-        try { localStorage.setItem("qa-next-" + w.slug, String(nextBot.current)); } catch {}
-        setMsgs(c => [...c.slice(-200), msg]);
+        try {
+          localStorage.setItem("qa-next-" + w.slug, String(nextBot.current));
+        } catch {}
+        setMsgs((c) => [...c.slice(-200), msg]);
       }
     );
   }, [key, room, w.slug, hostKey]);
-
   function sendChat(text: string) {
     const id = crypto.randomUUID();
     chat.send(enc.encode(JSON.stringify({ id, text })), { reliable: true, topic: "chat" }).catch(() => {});
@@ -293,265 +394,454 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
     }
   }
 
-  const nextAct = (() => {
-    const i = acts.findIndex((a) => a.id === lastId);
-    return acts[i + 1] ?? null;
+  // ---- 今晚的题目 ----
+  const dayActs = (() => {
+    const list = acts.filter((a) => (a.day ?? "") === day);
+    return list.length ? list : acts;
   })();
+  const curId = "activity" in state ? state.activity.id : null;
+  const nextAct = dayActs.find((a) => !started.includes(a.id) && a.id !== curId) ?? null;
 
-  const btn = (on: boolean) =>
-    `flex-1 rounded-xl px-3 py-2.5 text-sm font-semibold ${on ? "bg-emerald-600 text-white" : "bg-slate-800 text-white/80"}`;
+  // ---- 键盘 / 翻页笔 ----
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  const onKey = (e: KeyboardEvent) => {
+    if (tab !== "live") return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    if (k === "ArrowRight" || k === "PageDown" || k === "ArrowDown") {
+      e.preventDefault();
+      stepSlide(1);
+    } else if (k === "ArrowLeft" || k === "PageUp" || k === "ArrowUp") {
+      e.preventDefault();
+      stepSlide(-1);
+    } else if (k === "q" || k === "Q") {
+      if (nextAct) act("start", nextAct.id);
+    } else if (k === "a" || k === "A") {
+      if ((state.kind === "quiz" || state.kind === "open") && state.phase === "question") act("reveal");
+    } else if (k === "Escape") {
+      if (state.kind !== "idle") act("idle");
+    }
+  };
+  useEffect(() => {
+    keyRef.current = onKey;
+  });
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  const pill = (on: boolean) =>
+    `rounded-xl px-3 py-2 text-sm font-bold transition active:scale-95 ${on ? "bg-emerald-500 text-white" : "bg-white/10 text-white/80 hover:bg-white/20"}`;
+  const dayInfo = c.days.find((d) => d.key === day);
 
   return (
-    <div className="min-h-dvh bg-slate-100 lg:grid lg:h-dvh lg:grid-cols-[1.25fr_1fr]">
-      {/* 左：画面 + 聊天 */}
-      <section className="flex flex-col bg-ink lg:min-h-0">
-        <div className="flex items-center gap-2 px-4 py-2 text-white">
-          <p className="flex-1 truncate font-semibold">
-            🎙 {w.cohort} ·{" "}
-            {nowMs !== null && (() => {
-              const st = scheduleStatus(c.days, nowMs);
-              return st.phase === "ended" ? "课程已结束" : `${st.day.label} ${st.day.theme}${st.phase === "live" ? "（直播时间）" : ""}`;
-            })()}
-          </p>
-          <a
-            href={`/admin/${w.slug}`}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold hover:bg-white/20"
-          >
-            📋 报名名单页
-          </a>
-          <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {count} 人在线</span>
-        </div>
-        <div className="relative">
-          <Stage waitingText="打开摄像头或分享屏幕，学员就会看到你" />
-          <FloaterLayer items={floaters.items} />
-        </div>
-        <div className="flex gap-2 p-3">
-          <button onClick={() => toggle("cam")} className={btn(isCameraEnabled)}>
-            {isCameraEnabled ? "📷 摄像头 开" : "📷 摄像头 关"}
-          </button>
-          <button onClick={() => toggle("mic")} className={btn(isMicrophoneEnabled)}>
-            {isMicrophoneEnabled ? "🎤 麦克风 开" : "🎤 麦克风 关"}
-          </button>
-          <button onClick={() => toggle("screen")} className={btn(isScreenShareEnabled)}>
-            {isScreenShareEnabled ? "🖥 分享中" : "🖥 分享屏幕"}
-          </button>
-        </div>
-        {mediaErr && <p className="px-4 pb-2 text-sm text-red-300">{mediaErr}</p>}
-        <div className="flex min-h-[260px] flex-1 flex-col bg-white lg:min-h-0">
-          <p className="border-b border-slate-100 px-3 py-2 text-sm font-semibold">💬 聊天室（{msgs.length}）</p>
-          <div className="flex min-h-0 flex-1 flex-col">
-            <ChatList msgs={msgs} />
-          </div>
-          <ChatInput onSend={sendChat} onEmoji={sendEmoji} />
-        </div>
-      </section>
-
-      {/* 右：互动控制 */}
-      <section className="flex flex-col lg:min-h-0">
-        <div className="flex border-b border-slate-200 bg-white text-sm font-semibold">
+    <div className="flex min-h-dvh flex-col bg-slate-100 lg:h-dvh">
+      {/* 顶部 */}
+      <header className="flex flex-wrap items-center gap-2 bg-ink px-3 py-2 text-white">
+        <p className="min-w-0 flex-1 truncate font-semibold">
+          🎙 {w.cohort}
+          {nowMs !== null && scheduleStatus(c.days, nowMs).phase === "live" && (
+            <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-bold">● 直播时间</span>
+          )}
+        </p>
+        <nav className="flex gap-1 text-sm font-semibold">
           {(
             [
-              ["ctrl", "⚡ 互动控制"],
+              ["live", "🎬 直播"],
               ["bank", `📝 题库（${acts.length}）`],
-              ["sales", "💰 课程报名"],
+              ["sales", "💰 报名"],
               ["regs", "👥 名单"],
-              ["content", "📄 页面内容"],
+              ["content", "📄 页面"],
             ] as const
           ).map(([k, l]) => (
             <button
               key={k}
               onClick={() => setTab(k)}
-              className={`flex-1 py-3 ${tab === k ? "border-b-2 border-brand text-brand" : "text-slate-400"}`}
+              className={`rounded-lg px-2.5 py-1.5 ${tab === k ? "bg-white text-ink" : "text-white/70 hover:bg-white/10"}`}
             >
               {l}
             </button>
           ))}
+        </nav>
+        <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {count} 人在线</span>
+      </header>
+
+      {(kicked || connState === ConnectionState.Disconnected) && (
+        <div className="flex items-center gap-3 bg-red-600 px-4 py-2 text-sm font-semibold text-white">
+          <span className="flex-1">
+            ⚠️{" "}
+            {kicked
+              ? "你在另一个视窗 / 设备也打开了老师控制台，这里已经断线。只留一个控制台就好。"
+              : "老师端断线了，学员看不到你的镜头。"}
+          </span>
+          <button onClick={() => location.reload()} className="rounded-lg bg-white px-3 py-1 text-red-700">
+            重新连线
+          </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-4">
-          {tab === "ctrl" && (
-            <Control
+      )}
+      {connState === ConnectionState.Reconnecting && (
+        <div className="bg-amber-400 px-4 py-1.5 text-sm font-semibold text-ink">网络不稳，正在重新连线…</div>
+      )}
+
+      {tab === "live" ? (
+        <div className="flex-1 lg:grid lg:min-h-0 lg:grid-cols-[1fr_400px]">
+          {/* 左：学员看到的画面 + 投影片控制 */}
+          <section className="flex min-h-0 flex-col gap-2 p-3">
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-ink p-2">
+              <button onClick={() => toggle("cam")} className={pill(isCameraEnabled)}>
+                📷 摄像头 {isCameraEnabled ? "开" : "关"}
+              </button>
+              <button onClick={() => toggle("mic")} className={pill(isMicrophoneEnabled)}>
+                🎤 麦克风 {isMicrophoneEnabled ? "开" : "关"}
+              </button>
+              <button onClick={() => toggle("screen")} className={pill(isScreenShareEnabled)}>
+                🖥 {isScreenShareEnabled ? "分享屏幕中" : "分享屏幕"}
+              </button>
+              <span className="ml-auto pr-2 text-xs text-white/60">学员现在看到 👇</span>
+            </div>
+            {mediaErr && <p className="text-sm text-red-600">{mediaErr}</p>}
+
+            <div className="mx-auto w-full max-w-[calc((100dvh-330px)*16/9)] min-w-[280px] overflow-hidden rounded-2xl">
+              <Stage slide={slideSrc} waitingText="打开摄像头 / 放投影片，学员就会看到">
+                <FloaterLayer items={floaters.items} />
+                {state.kind !== "idle" && (
+                  <span className="absolute left-2 top-2 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-ink shadow">
+                    ⚡ 学员手机上正在显示题目
+                  </span>
+                )}
+              </Stage>
+            </div>
+
+            <SlideBar
+              decks={w.decks}
+              slide={slide}
+              shownDeck={shownDeck}
+              onPick={(k, i) => {
+                goSlide(k, i);
+                if (k) setDay(k);
+              }}
+              onStep={stepSlide}
+            />
+          </section>
+
+          {/* 右：题目 + 报名 + 聊天 */}
+          <section className="flex min-h-0 flex-col gap-3 p-3 lg:pl-0">
+            <QuestionDesk
               state={state}
               remaining={remaining}
               answered={answered}
               hostCounts={hostCounts}
               acts={acts}
+              dayActs={dayActs}
+              started={started}
               nextAct={nextAct}
               act={act}
               viewers={count}
-              offer={offer}
-              toggleOffer={toggleOffer}
-              w={w}
-              hostKey={hostKey}
+              days={c.days}
+              day={day}
+              setDay={setDay}
+              dayLabel={dayInfo ? `${dayInfo.label} ${dayInfo.theme}` : ""}
+              timedOpen={w.slug === "lansidai"}
             />
-          )}
-          {tab === "sales" && <Sales w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />}
-          {tab === "bank" && <Bank w={w} hostKey={hostKey} acts={acts} reload={loadActs} act={act} goCtrl={() => setTab("ctrl")} days={c.days} />}
-          {tab === "regs" && <RegistrationList w={w} hostKey={hostKey} />}
-          {tab === "content" && <ContentEditor w={w} hostKey={hostKey} />}
+            <OfferToggle w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />
+            <div className="flex min-h-[300px] flex-1 flex-col overflow-hidden rounded-2xl bg-white shadow-sm lg:min-h-0">
+              <p className="border-b border-slate-100 px-3 py-2 text-sm font-semibold">💬 聊天室（{msgs.length}）</p>
+              <div className="flex min-h-0 flex-1 flex-col">
+                <ChatList msgs={msgs} />
+              </div>
+              <ChatInput onSend={sendChat} onEmoji={sendEmoji} />
+            </div>
+          </section>
         </div>
-      </section>
+      ) : (
+        <div className="flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-3xl p-4">
+            {tab === "sales" && <Sales w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />}
+            {tab === "bank" && (
+              <Bank w={w} hostKey={hostKey} acts={acts} reload={loadActs} act={act} goCtrl={() => setTab("live")} days={c.days} />
+            )}
+            {tab === "regs" && <RegistrationList w={w} hostKey={hostKey} />}
+            {tab === "content" && <ContentEditor w={w} hostKey={hostKey} />}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function Control({
+/* ---------------- 投影片控制 ---------------- */
+function SlideBar({
+  decks,
+  slide,
+  shownDeck,
+  onPick,
+  onStep,
+}: {
+  decks: Deck[];
+  slide: SlideState;
+  shownDeck: Deck | null;
+  onPick: (deck: string | null, index: number) => void;
+  onStep: (delta: number) => void;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector<HTMLElement>("[data-cur='1']")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [slide.index, slide.deck]);
+  if (!decks.length) return null;
+  const on = !!slide.deck;
+  const d = shownDeck;
+  return (
+    <div className="rounded-2xl bg-white p-3 shadow-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        {decks.map((x) => (
+          <button
+            key={x.key}
+            onClick={() => onPick(x.key, slide.deck === x.key ? slide.index : 0)}
+            className={`rounded-lg px-3 py-2 text-sm font-bold ${slide.deck === x.key ? "bg-brand text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+          >
+            🖼 {x.label.split("·")[0].trim()}
+          </button>
+        ))}
+        <button
+          onClick={() => onPick(null, 0)}
+          className={`rounded-lg px-3 py-2 text-sm font-bold ${!on ? "bg-ink text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+        >
+          📷 只放镜头
+        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            onClick={() => onStep(-1)}
+            disabled={!on || slide.index === 0}
+            className="rounded-xl bg-slate-100 px-4 py-3 text-lg font-bold disabled:opacity-30"
+            aria-label="上一张"
+          >
+            ◀
+          </button>
+          <span className="w-16 text-center text-sm font-bold tabular-nums text-slate-600">
+            {on && d ? `${slide.index + 1} / ${d.count}` : "—"}
+          </span>
+          <button
+            onClick={() => onStep(1)}
+            disabled={on && !!d && slide.index >= d.count - 1}
+            className="rounded-xl bg-brand px-6 py-3 text-lg font-extrabold text-white shadow transition active:scale-95 disabled:opacity-30"
+          >
+            {on ? "下一张 ▶" : "▶ 开始放投影片"}
+          </button>
+        </div>
+      </div>
+      {d && (
+        <div ref={strip} className="mt-3 flex gap-2 overflow-x-auto pb-1">
+          {Array.from({ length: d.count }, (_, i) => {
+            const cur = on && slide.deck === d.key && slide.index === i;
+            return (
+              <button
+                key={i}
+                data-cur={cur ? "1" : "0"}
+                onClick={() => onPick(d.key, i)}
+                className={`relative shrink-0 overflow-hidden rounded-md ring-2 transition ${cur ? "ring-brand" : "ring-transparent opacity-70 hover:opacity-100"}`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={slideUrl(d, i)} alt="" className="h-14 w-[100px] object-cover" loading="lazy" />
+                <span className="absolute bottom-0 left-0 rounded-tr bg-black/60 px-1 text-[10px] font-bold text-white">{i + 1}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <p className="mt-2 text-[11px] text-slate-400">
+        键盘 / 翻页笔：→ 下一张 · ← 上一张 · Q 出下一题 · A 公布答案 · Esc 收起题目
+      </p>
+    </div>
+  );
+}
+
+/* ---------------- 题目控制（一个按钮走到底） ---------------- */
+function QuestionDesk({
   state,
   remaining,
   answered,
   hostCounts,
   acts,
+  dayActs,
+  started,
   nextAct,
   act,
   viewers,
-  offer,
-  toggleOffer,
-  w,
-  hostKey,
+  days,
+  day,
+  setDay,
+  dayLabel,
+  timedOpen,
 }: {
-  offer: { open: boolean; v: number };
-  toggleOffer: (open: boolean) => Promise<void>;
-  w: WebinarConfig;
-  hostKey: string;
   state: LiveState;
   remaining: number;
   answered: number;
   hostCounts: number[] | null;
   acts: Activity[];
+  dayActs: Activity[];
+  started: string[];
   nextAct: Activity | null;
   act: (a: string, id?: string) => Promise<void>;
   viewers: number;
+  days: { key: string; label: string }[];
+  day: string;
+  setDay: (d: string) => void;
+  dayLabel: string;
+  timedOpen: boolean;
 }) {
   const [resetArm, setResetArm] = useState(false);
   const B = "rounded-xl px-4 py-3 font-bold transition active:scale-[0.98]";
-  const nextBtn = nextAct && (
-    <button onClick={() => act("start", nextAct.id)} className={`${B} w-full bg-brand text-white`}>
-      ▶ 下一题：{nextAct.type === "quiz" ? "⚡" : nextAct.type === "open" ? "💬" : "📊"} {nextAct.question.slice(0, 24)}
+  const curId = "activity" in state ? state.activity.id : null;
+  const qNo = (id: string) => dayActs.findIndex((a) => a.id === id) + 1;
+  const icon = (t: string) => (t === "quiz" ? "⚡" : t === "open" ? "💬" : "📊");
+  const full = curId ? acts.find((x) => x.id === curId) : null;
+  const inQuestion = (state.kind === "quiz" || state.kind === "open") && state.phase === "question";
+  const pollOpen = state.kind === "poll" && !state.closed;
+
+  const nextBtn = nextAct ? (
+    <button onClick={() => act("start", nextAct.id)} className={`${B} w-full bg-brand text-lg text-white shadow`}>
+      ▶ 出题 Q{qNo(nextAct.id)}：{icon(nextAct.type)} {nextAct.question.slice(0, 18)}
+      {nextAct.question.length > 18 ? "…" : ""} <span className="text-xs opacity-70">(Q)</span>
     </button>
+  ) : (
+    <p className="rounded-xl bg-slate-50 py-3 text-center text-sm text-slate-500">今晚的题目都出完了 ✅</p>
   );
 
   return (
-    <div className="space-y-4">
-      <OfferToggle w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />
-      <div className="rounded-2xl bg-white p-4 shadow-sm">
-        {state.kind === "idle" && (
-          <div className="py-4 text-center">
-            <p className="text-lg font-bold">现在没有互动</p>
-            <p className="mt-1 text-sm text-slate-500">学员看到的是直播画面 + 聊天室</p>
-          </div>
+    <div className="max-h-[60dvh] overflow-y-auto rounded-2xl bg-white p-4 shadow-sm lg:max-h-[52%] lg:shrink-0">
+      <div className="mb-2 flex items-center gap-2">
+        <p className="flex-1 text-sm font-bold">⚡ 互动题目 · {dayLabel}</p>
+        {days.length > 1 && (
+          <select value={day} onChange={(e) => setDay(e.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs">
+            {days.map((d) => (
+              <option key={d.key} value={d.key}>
+                {d.label}
+              </option>
+            ))}
+          </select>
         )}
+      </div>
 
-        {(state.kind === "poll" || state.kind === "quiz") && (
-          <>
-            <div className="mb-3 flex items-center gap-3">
-              {((state.kind === "quiz" && state.phase === "question") || (state.kind === "poll" && !state.closed)) && (
-                <TimerRing ms={remaining} total={state.activity.duration_sec * 1000} />
-              )}
-              <div className="min-w-0 flex-1">
-                <span className="text-xs font-bold text-slate-400">
-                  {state.kind === "poll" ? (state.closed ? "📊 投票 · 已截止" : "📊 投票进行中") : state.phase === "reveal" ? "⚡ 抢答 · 已公布" : "⚡ 抢答进行中"}
-                </span>
-                <h3 className="font-bold leading-snug">{state.activity.question}</h3>
-              </div>
+      {/* 题目按钮：随时点哪一题就出哪一题 */}
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {dayActs.map((a, i) => {
+          const cur = a.id === curId;
+          const done = started.includes(a.id);
+          return (
+            <button
+              key={a.id}
+              title={a.question}
+              onClick={() => act("start", a.id)}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                cur ? "bg-amber-400 text-ink" : done ? "bg-slate-100 text-slate-400" : "bg-lavender text-brand hover:bg-lilac"
+              }`}
+            >
+              {done && !cur ? "✓ " : ""}Q{i + 1} {icon(a.type)}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 现在的状态 */}
+      {state.kind === "idle" ? (
+        <p className="mb-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-500">现在没有题目，学员看到的是投影片 / 镜头</p>
+      ) : state.kind === "leaderboard" ? (
+        <div className="mb-3">
+          <p className="mb-2 text-center text-sm font-extrabold">🏆 学员正在看排行榜</p>
+          <Leaderboard top={state.top} />
+        </div>
+      ) : (
+        <div className="mb-3 rounded-xl border border-slate-100 p-3">
+          <div className="flex items-center gap-3">
+            {(inQuestion && (state.kind === "quiz" || timedOpen)) || pollOpen ? (
+              <TimerRing ms={remaining} total={state.activity.duration_sec * 1000} />
+            ) : null}
+            <div className="min-w-0 flex-1">
+              <span className="text-xs font-bold text-slate-400">
+                Q{qNo(state.activity.id)} ·{" "}
+                {state.kind === "poll"
+                  ? state.closed
+                    ? "📊 投票已截止"
+                    : "📊 投票中"
+                  : state.kind === "open"
+                  ? state.phase === "reveal"
+                    ? "💬 已公布参考答案"
+                    : timedOpen
+                    ? "💬 讨论题：学员在聊天室回答（时间到自动公布）"
+                    : "💬 讨论题：学员在聊天室回答"
+                  : state.phase === "reveal"
+                  ? "⚡ 已公布答案"
+                  : "⚡ 抢答中（时间到自动公布）"}
+              </span>
+              <h3 className="font-bold leading-snug">{state.activity.question}</h3>
+            </div>
+            {state.kind !== "open" && (
               <div className="text-right">
                 <div className="text-2xl font-extrabold tabular-nums">{answered}</div>
                 <div className="text-[11px] text-slate-400">/ {viewers} 人作答</div>
               </div>
-            </div>
-            <ResultBars
-              options={state.activity.options}
-              counts={state.kind === "quiz" && state.phase === "question" ? hostCounts ?? state.counts : state.counts}
-              correctIndex={state.kind === "quiz" && state.phase === "reveal" ? state.correctIndex : null}
-              kahoot={state.kind === "quiz"}
-            />
-            {state.kind === "quiz" && state.phase === "question" && (
-              <p className="mt-1 text-xs text-slate-400">（抢答进行中，票数只有你看得到）</p>
             )}
-          </>
-        )}
+          </div>
+          {timedOpen && inQuestion && (
+            <p className="mt-2 text-xs text-slate-500">30 秒一轮 · 前 10 秒无人回答时，一位机器人会在聊天区示范作答，不计分。</p>
+          )}
+          {(state.kind === "poll" || state.kind === "quiz") && (
+            <div className="mt-2">
+              <ResultBars
+                options={state.activity.options}
+                counts={state.kind === "quiz" && state.phase === "question" ? hostCounts ?? state.counts : state.counts}
+                correctIndex={state.kind === "quiz" && state.phase === "reveal" ? state.correctIndex : null}
+                kahoot={state.kind === "quiz"}
+              />
+            </div>
+          )}
+          {full && (full.explanation || (full.type === "quiz" && full.correct_index != null)) && (
+            <div className="mt-2 rounded-lg bg-amber-50 p-2.5 text-sm">
+              {full.type === "quiz" && full.correct_index != null && (
+                <p className="font-bold text-amber-800">
+                  ✅ 答案：{TILES[full.correct_index]?.shape} {full.options[full.correct_index]}
+                </p>
+              )}
+              {full.explanation && <p className="mt-1 whitespace-pre-line text-amber-900">{full.explanation}</p>}
+              <p className="mt-1 text-[11px] text-amber-600">
+                {(state.kind === "quiz" || state.kind === "open") && state.phase === "reveal" ? "学员现在也看得到" : "只有你看得到，公布后学员才看到"}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
-        {state.kind === "open" && (
-          <>
-            {state.phase === "question" && w.slug === "lansidai" && <TimerRing ms={remaining} total={state.activity.duration_sec * 1000} />}
-            <span className="text-xs font-bold text-slate-400">
-              {state.phase === "reveal" ? "💬 讨论题 · 已公布参考答案" : "💬 讨论题进行中（学员在聊天室回答）"}
-            </span>
-            <h3 className="font-bold leading-snug">{state.activity.question}</h3>
-          </>
-        )}
-
-        {w.slug === "lansidai" && isQuestion(state) && (
-          <p className="mt-2 text-xs text-slate-500">30 秒一轮 · 前 10 秒无人回答时，一位机器人会在聊天区示范作答，不计分。</p>
-        )}
-
-        {/* 老师看得到的答案 + 讲解（公布前学员看不到） */}
-        {"activity" in state &&
-          (() => {
-            const full = acts.find((x) => x.id === state.activity.id);
-            if (!full) return null;
-            const revealed = (state.kind === "quiz" || state.kind === "open") && state.phase === "reveal";
-            return (
-              <div className="mt-3 rounded-xl bg-amber-50 p-3 text-sm">
-                {full.type === "quiz" && full.correct_index != null && (
-                  <p className="font-bold text-amber-800">
-                    ✅ 正确答案：{TILES[full.correct_index]?.shape} {full.options[full.correct_index]}
-                  </p>
-                )}
-                {full.explanation && <p className="mt-1 whitespace-pre-line text-amber-900">{full.explanation}</p>}
-                <p className="mt-1 text-[11px] text-amber-600">{revealed ? "学员现在也看得到" : "只有你看得到，公布后学员才看到"}</p>
-              </div>
-            );
-          })()}
-
-        {state.kind === "leaderboard" && (
-          <>
-            <h3 className="mb-4 text-center text-lg font-extrabold">🏆 排行榜 Top 10</h3>
-            <Leaderboard top={state.top} />
-          </>
-        )}
-      </div>
-
+      {/* 主要按钮：照顺序按就对了 */}
       <div className="grid gap-2">
-        {state.kind === "poll" && !state.closed && (
+        {inQuestion && (
+          <button onClick={() => act("reveal")} className={`${B} bg-emerald-600 text-lg text-white shadow`}>
+            ✅ {state.kind === "open" ? "公布参考答案" : "马上公布答案"} <span className="text-xs opacity-70">(A)</span>
+          </button>
+        )}
+        {pollOpen && (
           <button onClick={() => act("close")} className={`${B} bg-slate-900 text-white`}>
             ⏹ 截止投票
           </button>
         )}
-        {state.kind === "quiz" && state.phase === "question" && (
-          <button onClick={() => act("reveal")} className={`${B} bg-emerald-600 text-white`}>
-            ✅ 马上公布答案
-          </button>
-        )}
-        {state.kind === "open" && state.phase === "question" && (
-          <button onClick={() => act("reveal")} className={`${B} bg-emerald-600 text-white`}>
-            ✅ 公布参考答案
-          </button>
-        )}
-        {state.kind === "quiz" && state.phase === "reveal" && (
-          <button onClick={() => act("leaderboard")} className={`${B} bg-gold text-ink`}>
-            🏆 显示排行榜
-          </button>
-        )}
-        {nextBtn}
-        {state.kind !== "idle" && (
-          <button onClick={() => act("idle")} className={`${B} bg-white text-slate-700 ring-1 ring-slate-200`}>
-            ✕ 收起互动，回到直播
-          </button>
-        )}
-        {state.kind === "idle" && !nextAct && acts[0] && (
-          <button onClick={() => act("start", acts[0].id)} className={`${B} bg-brand text-white`}>
-            ▶ 开始第一题：{acts[0].question.slice(0, 24)}
-          </button>
-        )}
-        {state.kind !== "leaderboard" && (
-          <button onClick={() => act("leaderboard")} className={`${B} bg-white text-slate-700 ring-1 ring-slate-200`}>
-            🏆 显示排行榜
-          </button>
-        )}
+        {!inQuestion && !pollOpen && nextBtn}
+        <div className="flex gap-2">
+          {state.kind !== "idle" && (
+            <button onClick={() => act("idle")} className={`${B} flex-1 bg-white text-sm text-slate-700 ring-1 ring-slate-200`}>
+              ✕ 收起题目 <span className="text-xs opacity-60">(Esc)</span>
+            </button>
+          )}
+          {state.kind !== "leaderboard" && (
+            <button onClick={() => act("leaderboard")} className={`${B} flex-1 bg-gold/20 text-sm text-ink ring-1 ring-gold/40`}>
+              🏆 排行榜
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="pt-6 text-center">
+      <div className="pt-3 text-center">
         <button
           onClick={() => {
             if (!resetArm) {
@@ -562,9 +852,9 @@ function Control({
             setResetArm(false);
             act("reset");
           }}
-          className="text-xs text-slate-400 underline"
+          className="text-[11px] text-slate-400 underline"
         >
-          {resetArm ? "再按一次确认：清空所有作答和分数" : "清空所有作答和分数（彩排后用）"}
+          {resetArm ? "再按一次确认：清空所有作答、分数和「已出题」记录" : "彩排后：清空作答和分数"}
         </button>
       </div>
     </div>
