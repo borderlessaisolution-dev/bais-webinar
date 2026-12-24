@@ -401,6 +401,14 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   })();
   const curId = "activity" in state ? state.activity.id : null;
   const nextAct = dayActs.find((a) => !started.includes(a.id) && a.id !== curId) ?? null;
+  // 先预览（只有老师看得到），确认后才发给学员
+  const [preview, setPreview] = useState<string | null>(null);
+  const inQuestion =
+    ((state.kind === "quiz" || state.kind === "open") && state.phase === "question") || (state.kind === "poll" && !state.closed);
+  const sendPreview = (id: string) => {
+    setPreview(null);
+    act("start", id);
+  };
 
   // ---- 键盘 / 翻页笔 ----
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -417,11 +425,15 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
       e.preventDefault();
       stepSlide(-1);
     } else if (k === "q" || k === "Q") {
-      if (nextAct) act("start", nextAct.id);
+      if (inQuestion) return;
+      if (preview) sendPreview(preview); // 第二次按 Q = 发给学员
+      else if (nextAct) setPreview(nextAct.id); // 第一次按 Q = 预览
     } else if (k === "a" || k === "A") {
       if ((state.kind === "quiz" || state.kind === "open") && state.phase === "question") act("reveal");
+      else if (state.kind === "poll" && !state.closed) act("close");
     } else if (k === "Escape") {
-      if (state.kind !== "idle") act("idle");
+      if (preview) setPreview(null);
+      else if (state.kind !== "idle") act("idle");
     }
   };
   useEffect(() => {
@@ -540,11 +552,11 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
               nextAct={nextAct}
               act={act}
               viewers={count}
-              days={c.days}
-              day={day}
-              setDay={setDay}
               dayLabel={dayInfo ? `${dayInfo.label} ${dayInfo.theme}` : ""}
               timedOpen={w.slug === "lansidai"}
+              preview={preview}
+              setPreview={setPreview}
+              send={sendPreview}
             />
             <OfferToggle w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />
             <div className="flex min-h-[300px] flex-1 flex-col overflow-hidden rounded-2xl bg-white shadow-sm lg:min-h-0">
@@ -560,6 +572,7 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl p-4">
             {tab === "sales" && <Sales w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />}
+            {tab === "bank" && <ResetBox act={act} />}
             {tab === "bank" && (
               <Bank w={w} hostKey={hostKey} acts={acts} reload={loadActs} act={act} goCtrl={() => setTab("live")} days={c.days} />
             )}
@@ -652,13 +665,13 @@ function SlideBar({
         </div>
       )}
       <p className="mt-2 text-[11px] text-slate-400">
-        键盘 / 翻页笔：→ 下一张 · ← 上一张 · Q 出下一题 · A 公布答案 · Esc 收起题目
+        键盘 / 翻页笔：→ 下一张 · ← 上一张 · Q 看下一题（再按 Q 发给学员）· A 公布答案 · Esc 取消 / 收起
       </p>
     </div>
   );
 }
 
-/* ---------------- 题目控制（一个按钮走到底） ---------------- */
+/* ---------------- 题目控制：选题 → 预览（只有老师看到）→ 发给学员 → 公布 → 收起 ---------------- */
 function QuestionDesk({
   state,
   remaining,
@@ -670,11 +683,11 @@ function QuestionDesk({
   nextAct,
   act,
   viewers,
-  days,
-  day,
-  setDay,
   dayLabel,
   timedOpen,
+  preview,
+  setPreview,
+  send,
 }: {
   state: LiveState;
   remaining: number;
@@ -686,179 +699,217 @@ function QuestionDesk({
   nextAct: Activity | null;
   act: (a: string, id?: string) => Promise<void>;
   viewers: number;
-  days: { key: string; label: string }[];
-  day: string;
-  setDay: (d: string) => void;
   dayLabel: string;
   timedOpen: boolean;
+  preview: string | null;
+  setPreview: (id: string | null) => void;
+  send: (id: string) => void;
 }) {
-  const [resetArm, setResetArm] = useState(false);
   const B = "rounded-xl px-4 py-3 font-bold transition active:scale-[0.98]";
   const curId = "activity" in state ? state.activity.id : null;
   const qNo = (id: string) => dayActs.findIndex((a) => a.id === id) + 1;
-  const icon = (t: string) => (t === "quiz" ? "⚡" : t === "open" ? "💬" : "📊");
+  const kind = (t: string) => (t === "quiz" ? "⚡ 抢答" : t === "open" ? "💬 讨论" : "📊 投票");
+  const inQuestion =
+    ((state.kind === "quiz" || state.kind === "open") && state.phase === "question") || (state.kind === "poll" && !state.closed);
+  const pv = preview && !inQuestion ? acts.find((a) => a.id === preview) ?? null : null;
   const full = curId ? acts.find((x) => x.id === curId) : null;
-  const inQuestion = (state.kind === "quiz" || state.kind === "open") && state.phase === "question";
-  const pollOpen = state.kind === "poll" && !state.closed;
+
+  const answerBox = (a: Activity, shown?: boolean) =>
+    a.explanation || (a.type === "quiz" && a.correct_index != null) ? (
+      <div className="mt-2 rounded-lg bg-amber-50 p-2.5 text-sm">
+        {a.type === "quiz" && a.correct_index != null && (
+          <p className="font-bold text-amber-800">
+            ✅ 答案：{TILES[a.correct_index]?.shape} {a.options[a.correct_index]}
+          </p>
+        )}
+        {a.explanation && <p className="mt-1 whitespace-pre-line text-amber-900">{a.explanation}</p>}
+        <p className="mt-1 text-[11px] text-amber-600">{shown ? "学员现在也看得到" : "只有你看得到"}</p>
+      </div>
+    ) : null;
 
   const nextBtn = nextAct ? (
-    <button onClick={() => act("start", nextAct.id)} className={`${B} w-full bg-brand text-lg text-white shadow`}>
-      ▶ 出题 Q{qNo(nextAct.id)}：{icon(nextAct.type)} {nextAct.question.slice(0, 18)}
-      {nextAct.question.length > 18 ? "…" : ""} <span className="text-xs opacity-70">(Q)</span>
+    <button onClick={() => setPreview(nextAct.id)} className={`${B} w-full bg-brand text-lg text-white shadow`}>
+      👀 看下一题 Q{qNo(nextAct.id)} <span className="text-xs opacity-70">(Q)</span>
     </button>
   ) : (
     <p className="rounded-xl bg-slate-50 py-3 text-center text-sm text-slate-500">今晚的题目都出完了 ✅</p>
   );
 
-  return (
-    <div className="max-h-[60dvh] overflow-y-auto rounded-2xl bg-white p-4 shadow-sm lg:max-h-[52%] lg:shrink-0">
-      <div className="mb-2 flex items-center gap-2">
-        <p className="flex-1 text-sm font-bold">⚡ 互动题目 · {dayLabel}</p>
-        {days.length > 1 && (
-          <select value={day} onChange={(e) => setDay(e.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs">
-            {days.map((d) => (
-              <option key={d.key} value={d.key}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
+  let body: React.ReactNode;
 
-      {/* 题目按钮：随时点哪一题就出哪一题 */}
-      <div className="mb-3 flex flex-wrap gap-1.5">
-        {dayActs.map((a, i) => {
-          const cur = a.id === curId;
-          const done = started.includes(a.id);
-          return (
-            <button
-              key={a.id}
-              title={a.question}
-              onClick={() => act("start", a.id)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${
-                cur ? "bg-amber-400 text-ink" : done ? "bg-slate-100 text-slate-400" : "bg-lavender text-brand hover:bg-lilac"
-              }`}
-            >
-              {done && !cur ? "✓ " : ""}Q{i + 1} {icon(a.type)}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 现在的状态 */}
-      {state.kind === "idle" ? (
-        <p className="mb-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-500">现在没有题目，学员看到的是投影片 / 镜头</p>
-      ) : state.kind === "leaderboard" ? (
-        <div className="mb-3">
-          <p className="mb-2 text-center text-sm font-extrabold">🏆 学员正在看排行榜</p>
-          <Leaderboard top={state.top} />
-        </div>
-      ) : (
-        <div className="mb-3 rounded-xl border border-slate-100 p-3">
-          <div className="flex items-center gap-3">
-            {(inQuestion && (state.kind === "quiz" || timedOpen)) || pollOpen ? (
-              <TimerRing ms={remaining} total={state.activity.duration_sec * 1000} />
-            ) : null}
-            <div className="min-w-0 flex-1">
-              <span className="text-xs font-bold text-slate-400">
-                Q{qNo(state.activity.id)} ·{" "}
-                {state.kind === "poll"
-                  ? state.closed
-                    ? "📊 投票已截止"
-                    : "📊 投票中"
-                  : state.kind === "open"
-                  ? state.phase === "reveal"
-                    ? "💬 已公布参考答案"
-                    : timedOpen
-                    ? "💬 讨论题：学员在聊天室回答（时间到自动公布）"
-                    : "💬 讨论题：学员在聊天室回答"
-                  : state.phase === "reveal"
-                  ? "⚡ 已公布答案"
-                  : "⚡ 抢答中（时间到自动公布）"}
-              </span>
-              <h3 className="font-bold leading-snug">{state.activity.question}</h3>
-            </div>
-            {state.kind !== "open" && (
-              <div className="text-right">
-                <div className="text-2xl font-extrabold tabular-nums">{answered}</div>
-                <div className="text-[11px] text-slate-400">/ {viewers} 人作答</div>
+  if (pv) {
+    /* ① 预览：学员还看不到 */
+    body = (
+      <div className="pop-in">
+        <p className="mb-2 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">👀 预览中 · 学员还看不到这一题</p>
+        <p className="text-xs font-bold text-slate-400">
+          Q{qNo(pv.id)} · {kind(pv.type)} · {pv.duration_sec} 秒
+        </p>
+        <h3 className="mt-1 text-lg font-bold leading-snug">{pv.question}</h3>
+        {pv.options.length > 0 && (
+          <div className="mt-2 grid gap-1.5">
+            {pv.options.map((o, i) => (
+              <div
+                key={i}
+                className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${
+                  pv.type === "quiz" && pv.correct_index === i ? "bg-emerald-50 font-bold text-emerald-800 ring-1 ring-emerald-300" : "bg-slate-50"
+                }`}
+              >
+                <span className="w-4 text-center">{TILES[i]?.shape}</span>
+                <span className="flex-1">{o}</span>
+                {pv.type === "quiz" && pv.correct_index === i && <span>✓</span>}
               </div>
-            )}
+            ))}
           </div>
-          {timedOpen && inQuestion && (
-            <p className="mt-2 text-xs text-slate-500">30 秒一轮 · 前 10 秒无人回答时，一位机器人会在聊天区示范作答，不计分。</p>
-          )}
-          {(state.kind === "poll" || state.kind === "quiz") && (
-            <div className="mt-2">
-              <ResultBars
-                options={state.activity.options}
-                counts={state.kind === "quiz" && state.phase === "question" ? hostCounts ?? state.counts : state.counts}
-                correctIndex={state.kind === "quiz" && state.phase === "reveal" ? state.correctIndex : null}
-                kahoot={state.kind === "quiz"}
-              />
-            </div>
-          )}
-          {full && (full.explanation || (full.type === "quiz" && full.correct_index != null)) && (
-            <div className="mt-2 rounded-lg bg-amber-50 p-2.5 text-sm">
-              {full.type === "quiz" && full.correct_index != null && (
-                <p className="font-bold text-amber-800">
-                  ✅ 答案：{TILES[full.correct_index]?.shape} {full.options[full.correct_index]}
-                </p>
-              )}
-              {full.explanation && <p className="mt-1 whitespace-pre-line text-amber-900">{full.explanation}</p>}
-              <p className="mt-1 text-[11px] text-amber-600">
-                {((state.kind === "quiz" || state.kind === "open") && state.phase === "reveal") || (state.kind === "poll" && state.closed)
-                  ? "学员现在也看得到"
-                  : "只有你看得到，公布后学员才看到"}
-              </p>
+        )}
+        {answerBox(pv)}
+        <div className="mt-3 grid gap-2">
+          <button onClick={() => send(pv.id)} className={`${B} bg-emerald-600 text-lg text-white shadow`}>
+            📢 显示给学员 <span className="text-xs opacity-80">(再按 Q)</span>
+          </button>
+          <button onClick={() => setPreview(null)} className={`${B} bg-white text-sm text-slate-600 ring-1 ring-slate-200`}>
+            取消，先不出 <span className="text-xs opacity-60">(Esc)</span>
+          </button>
+        </div>
+      </div>
+    );
+  } else if (inQuestion && "activity" in state) {
+    /* ② 学员正在作答 */
+    body = (
+      <div>
+        <p className="mb-2 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-ink">⚡ 学员正在作答 · 时间到自动公布</p>
+        <div className="flex items-center gap-3">
+          {(state.kind !== "open" || timedOpen) && <TimerRing ms={remaining} total={state.activity.duration_sec * 1000} />}
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-slate-400">
+              Q{qNo(state.activity.id)} · {kind(state.activity.type)}
+            </p>
+            <h3 className="font-bold leading-snug">{state.activity.question}</h3>
+          </div>
+          {state.kind !== "open" && (
+            <div className="text-right">
+              <div className="text-2xl font-extrabold tabular-nums">{answered}</div>
+              <div className="text-[11px] text-slate-400">/ {viewers} 人作答</div>
             </div>
           )}
         </div>
-      )}
-
-      {/* 主要按钮：照顺序按就对了 */}
-      <div className="grid gap-2">
-        {inQuestion && (
-          <button onClick={() => act("reveal")} className={`${B} bg-emerald-600 text-lg text-white shadow`}>
-            ✅ {state.kind === "open" ? "公布参考答案" : "马上公布答案"} <span className="text-xs opacity-70">(A)</span>
-          </button>
+        {(state.kind === "poll" || state.kind === "quiz") && (
+          <div className="mt-2">
+            <ResultBars
+              options={state.activity.options}
+              counts={state.kind === "quiz" ? hostCounts ?? state.counts : state.counts}
+              kahoot={state.kind === "quiz"}
+            />
+          </div>
         )}
-        {pollOpen && (
-          <button onClick={() => act("close")} className={`${B} bg-slate-900 text-white`}>
-            ⏹ 截止投票
-          </button>
+        {full && answerBox(full)}
+        {timedOpen && state.kind !== "poll" && (
+          <p className="mt-2 text-xs text-slate-500">前 10 秒无人回答时，一位机器人会在聊天区示范作答，不计分。</p>
         )}
-        {!inQuestion && !pollOpen && nextBtn}
-        <div className="flex gap-2">
-          {state.kind !== "idle" && (
-            <button onClick={() => act("idle")} className={`${B} flex-1 bg-white text-sm text-slate-700 ring-1 ring-slate-200`}>
-              ✕ 收起题目 <span className="text-xs opacity-60">(Esc)</span>
-            </button>
-          )}
-          {state.kind !== "leaderboard" && (
-            <button onClick={() => act("leaderboard")} className={`${B} flex-1 bg-gold/20 text-sm text-ink ring-1 ring-gold/40`}>
-              🏆 排行榜
-            </button>
-          )}
+        <div className="mt-3 grid gap-2">
+          <button onClick={() => act(state.kind === "poll" ? "close" : "reveal")} className={`${B} bg-emerald-600 text-white`}>
+            ✅ {state.kind === "poll" ? "现在截止投票" : "现在公布答案"}（不用等）<span className="text-xs opacity-80"> (A)</span>
+          </button>
         </div>
       </div>
-
-      <div className="pt-3 text-center">
-        <button
-          onClick={() => {
-            if (!resetArm) {
-              setResetArm(true);
-              setTimeout(() => setResetArm(false), 4000);
-              return;
-            }
-            setResetArm(false);
-            act("reset");
-          }}
-          className="text-[11px] text-slate-400 underline"
-        >
-          {resetArm ? "再按一次确认：清空所有作答、分数和「已出题」记录" : "彩排后：清空作答和分数"}
-        </button>
+    );
+  } else if (state.kind === "leaderboard") {
+    body = (
+      <div>
+        <p className="mb-2 rounded-lg bg-gold/30 px-3 py-1.5 text-xs font-bold text-ink">🏆 学员正在看排行榜</p>
+        <Leaderboard top={state.top} />
+        <div className="mt-3 grid gap-2">
+          <button onClick={() => act("idle")} className={`${B} bg-ink text-white`}>
+            ✕ 收起，回到投影片 <span className="text-xs opacity-70">(Esc)</span>
+          </button>
+          {nextBtn}
+        </div>
       </div>
+    );
+  } else if ("activity" in state) {
+    /* ③ 已公布答案 */
+    body = (
+      <div>
+        <p className="mb-2 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white">✅ 已公布 · 学员看到答案和讲解</p>
+        <p className="text-xs font-bold text-slate-400">
+          Q{qNo(state.activity.id)} · {kind(state.activity.type)}
+        </p>
+        <h3 className="font-bold leading-snug">{state.activity.question}</h3>
+        {(state.kind === "poll" || state.kind === "quiz") && (
+          <div className="mt-2">
+            <ResultBars
+              options={state.activity.options}
+              counts={state.counts}
+              correctIndex={state.kind === "quiz" ? state.correctIndex : null}
+              kahoot={state.kind === "quiz"}
+            />
+          </div>
+        )}
+        {full && answerBox(full, true)}
+        <div className="mt-3 grid gap-2">
+          <button onClick={() => act("idle")} className={`${B} bg-ink text-white`}>
+            ✕ 收起题目，回到投影片 <span className="text-xs opacity-70">(Esc)</span>
+          </button>
+          {nextBtn}
+          <button onClick={() => act("leaderboard")} className="py-1 text-xs font-semibold text-slate-500 underline">
+            🏆 显示排行榜给学员
+          </button>
+        </div>
+      </div>
+    );
+  } else {
+    /* 没有题目：选一题来预览 */
+    body = (
+      <div>
+        {nextBtn}
+        <div className="mt-3 space-y-1">
+          {dayActs.map((a, i) => {
+            const done = started.includes(a.id);
+            return (
+              <button
+                key={a.id}
+                onClick={() => setPreview(a.id)}
+                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-lavender ${done ? "text-slate-400" : "text-slate-800"}`}
+              >
+                <span className="w-7 shrink-0 font-bold">{done ? "✓" : `Q${i + 1}`}</span>
+                <span className="min-w-0 flex-1 truncate">{a.question}</span>
+                <span className="shrink-0 text-[11px] text-slate-400">{kind(a.type)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-h-[62dvh] overflow-y-auto rounded-2xl bg-white p-4 shadow-sm lg:max-h-[58%] lg:shrink-0">
+      <p className="mb-3 text-sm font-bold">⚡ 互动题目 · {dayLabel}</p>
+      {body}
+    </div>
+  );
+}
+
+/** 彩排后清空作答、分数和「已出题」记录 */
+function ResetBox({ act }: { act: (a: string) => Promise<void> }) {
+  const [arm, setArm] = useState(false);
+  return (
+    <div className="mb-4 flex items-center gap-3 rounded-2xl bg-white p-3 text-sm shadow-sm">
+      <span className="flex-1 text-slate-500">彩排完？清空所有作答、分数和「已出题」记录，正式直播从 Q1 开始。</span>
+      <button
+        onClick={() => {
+          if (!arm) {
+            setArm(true);
+            setTimeout(() => setArm(false), 4000);
+            return;
+          }
+          setArm(false);
+          act("reset");
+        }}
+        className={`shrink-0 rounded-lg px-3 py-2 font-bold ${arm ? "bg-red-600 text-white" : "bg-slate-100 text-slate-700"}`}
+      >
+        {arm ? "再按一次确认" : "清空"}
+      </button>
     </div>
   );
 }

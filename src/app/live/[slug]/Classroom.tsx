@@ -517,7 +517,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
       </header>
 
       {/* 左边：画面（手机还有互动 / 聊天） */}
-      <section className="flex min-h-0 flex-col md:overflow-y-auto">
+      <section className="flex min-h-0 flex-1 flex-col md:overflow-y-auto">
         <div className="relative">
           <Stage slide={slideSrc} compact={hasAct && tab === "act"}>
             <FloaterLayer items={floaters.items} />
@@ -569,8 +569,8 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
           <ChatList msgs={msgs} />
         </div>
         <div className="md:hidden">
+          <ChatInput onSend={sendChat} onEmoji={sendEmoji} flush={offer.open} />
           {offer.open && <OfferBanner w={w} onOpen={() => setSheet(true)} />}
-          <ChatInput onSend={sendChat} onEmoji={sendEmoji} />
         </div>
       </section>
 
@@ -581,8 +581,8 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
         <div className="flex min-h-0 flex-1 flex-col">
           <ChatList msgs={msgs} />
         </div>
+        <ChatInput onSend={sendChat} onEmoji={sendEmoji} flush={offer.open} />
         {offer.open && <OfferBanner w={w} onOpen={() => setSheet(true)} />}
-        <ChatInput onSend={sendChat} onEmoji={sendEmoji} />
       </aside>
 
       {offer.open && sheet && <OfferSheet w={w} onClose={() => setSheet(false)} />}
@@ -746,7 +746,7 @@ function checkoutHref(w: WebinarConfig) {
 
 function OfferBanner({ w, onOpen }: { w: WebinarConfig; onOpen: () => void }) {
   return (
-    <div className="flex items-center gap-2 border-t border-amber-200 bg-amber-50 px-3 py-2">
+    <div className="flex items-center gap-2 border-t border-amber-200 bg-amber-50 px-3 pt-2 pb-[max(env(safe-area-inset-bottom),8px)]">
       <button onClick={onOpen} className="min-w-0 flex-1 text-left">
         <span className="block truncate text-sm font-bold text-amber-900">🎓 正式课程报名开放中</span>
         <span className="block truncate text-xs text-amber-700">

@@ -277,10 +277,13 @@ export function ChatInput({
   onSend,
   onEmoji,
   disabled,
+  flush,
 }: {
   onSend: (text: string) => void;
   onEmoji: (e: string) => void;
   disabled?: boolean;
+  /** 下面还有东西（例如报名横幅）时，不用留手机底部安全距离 */
+  flush?: boolean;
 }) {
   const [text, setText] = useState("");
   const last = useRef(0);
@@ -300,7 +303,7 @@ export function ChatInput({
   }
   const lastEmoji = useRef(0);
   return (
-    <div className="border-t border-slate-200 bg-white px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2">
+    <div className={`border-t border-slate-200 bg-white px-2 pt-2 ${flush ? "pb-2" : "pb-[max(env(safe-area-inset-bottom),8px)]"}`}>
       <div className="mb-2 flex justify-between px-1">
         {EMOJIS.map((e) => (
           <button
