@@ -34,7 +34,7 @@ import {
 } from "@/components/live";
 
 type Conn = { token: string; url: string; name: string; id: string; pass: string };
-type MyAnswer = { choice: number; points: number; correct: boolean | null; pending?: boolean };
+type MyAnswer = { choice: number; points: number; correct: boolean | null; pending?: boolean; elsewhere?: boolean };
 
 export default function Classroom({ w, c }: { w: WebinarConfig; c: Content }) {
   const [conn, setConn] = useState<Conn | null>(null);
@@ -202,14 +202,24 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [tab, setTab] = useState<"act" | "chat">("chat");
   const [full, setFull] = useState(false);
+  // 手机横着拿（矮的横屏）：自动用全屏版面，不然画面和聊天都挤不下
+  const [shortLandscape, setShortLandscape] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(orientation: landscape) and (max-height: 500px)");
+    const on = () => setShortLandscape(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  const theater = full || shortLandscape;
   const [danmakuOn, setDanmakuOn] = useState(true);
   const [panelOpen, setPanelOpen] = useState(true);
   const floaters = useFloaters();
   const danmaku = useDanmaku();
   const fullRef = useRef(false);
   useEffect(() => {
-    fullRef.current = full;
-  }, [full]);
+    fullRef.current = theater;
+  }, [theater]);
   const ansKey = `bais-ans-${w.slug}-${me.id}`;
   const [answers, setAnswers] = useState<Record<string, MyAnswer>>({});
   const [toast, setToast] = useState("");
@@ -371,7 +381,10 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
       setAnswers((a) => ({ ...a, [activityId]: { choice, points: r.points, correct: r.correct } }));
     } catch (e) {
       const msg = (e as Error).message;
-      if (!msg.includes("已经回答")) {
+      if (msg.includes("已经回答")) {
+        // 同一个帐号在另一部设备已经答过
+        setAnswers((a) => ({ ...a, [activityId]: { choice, points: 0, correct: null, elsewhere: true } }));
+      } else {
         setAnswers((a) => {
           const n = { ...a };
           delete n[activityId];
@@ -426,9 +439,9 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
       {demo.text}
     </p>
   );
-  const panel = (
-    <ActivityPanel timedOpen={w.slug === "lansidai"} state={state} offset={offset} answers={answers} onAnswer={answer} meId={me.id} total={total} />
-  );
+  const panelProps = { timedOpen: w.slug === "lansidai", state, offset, answers, onAnswer: answer, meId: me.id, total };
+  const panel = <ActivityPanel {...panelProps} />;
+  const panelCompact = <ActivityPanel {...panelProps} compact />;
   const dayTitle =
     nowMs === null
       ? c.titleLines.join("")
@@ -466,10 +479,11 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   );
 
   /* ================= 全屏（像 FB 直播） ================= */
-  if (full) {
+  if (theater) {
     return (
       <div className="fixed inset-0 z-50 overflow-hidden bg-black text-white">
-        <div className="absolute inset-0">
+        {/* 直屏：画面贴在上面，题目卡在下面不挡画面；横屏：画面占满 */}
+        <div className="absolute inset-0 portrait:inset-x-0 portrait:bottom-auto portrait:top-[calc(max(env(safe-area-inset-top),8px)+44px)] portrait:aspect-video">
           <Stage slide={slideSrc} fill />
         </div>
         <FloaterLayer items={floaters.items} />
@@ -482,34 +496,33 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
           <span className="flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-xs font-bold">
             <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" /> LIVE
           </span>
-          <p className="min-w-0 flex-1 truncate text-sm font-semibold">{dayTitle}</p>
-          <span className="rounded-full bg-black/40 px-2.5 py-1 text-xs tabular-nums">👀 {Math.max(count, 1)}</span>
-          <span className="rounded-full bg-gold px-2.5 py-1 text-xs font-bold text-ink tabular-nums">⭐ {total}</span>
+          <p className="min-w-0 flex-1 truncate text-sm font-semibold">
+            <span className="hidden min-[480px]:inline">{dayTitle}</span>
+          </p>
+          {offer.open && (
+            <button onClick={() => setSheet(true)} className="shrink-0 whitespace-nowrap rounded-full bg-gold px-3 py-1 text-xs font-extrabold text-ink shadow">
+              🎓 报名<span className="hidden min-[480px]:inline">正式课程</span>
+            </button>
+          )}
+          <span className="shrink-0 rounded-full bg-black/40 px-2.5 py-1 text-xs tabular-nums">👀 {Math.max(count, 1)}</span>
+          <span className="shrink-0 rounded-full bg-gold/90 px-2.5 py-1 text-xs font-bold text-ink tabular-nums">⭐ {total}</span>
           <button
             onClick={() => setDanmakuOn((x) => !x)}
-            className={`rounded-full px-2.5 py-1 text-xs font-bold ${danmakuOn ? "bg-white text-ink" : "bg-black/40 text-white/70"}`}
+            className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${danmakuOn ? "bg-white text-ink" : "bg-black/40 text-white/70"}`}
           >
             弹 {danmakuOn ? "开" : "关"}
           </button>
-          <button onClick={exitFull} className="rounded-full bg-black/40 px-3 py-1 text-xs font-bold" aria-label="退出全屏">
-            ✕ 退出全屏
-          </button>
+          {full && (
+            <button onClick={exitFull} className="shrink-0 whitespace-nowrap rounded-full bg-black/40 px-3 py-1 text-xs font-bold" aria-label="退出全屏">
+              ✕<span className="hidden min-[400px]:inline"> 退出全屏</span>
+            </button>
+          )}
         </div>
-
-        {/* 报名正式课程 */}
-        {offer.open && (
-          <button
-            onClick={() => setSheet(true)}
-            className="absolute right-3 top-[calc(max(env(safe-area-inset-top),8px)+44px)] z-10 rounded-full bg-gold px-4 py-2 text-sm font-extrabold text-ink shadow-lg"
-          >
-            🎓 立即报名正式课程
-          </button>
-        )}
 
         {/* 题目：横屏在右边，直屏在下面 */}
         {hasAct &&
           (panelOpen ? (
-            <div className="pop-in absolute z-10 overflow-y-auto rounded-2xl bg-white/95 p-4 text-slate-900 shadow-2xl backdrop-blur landscape:bottom-3 landscape:right-3 landscape:top-[calc(max(env(safe-area-inset-top),8px)+92px)] landscape:w-[min(380px,44vw)] portrait:inset-x-2 portrait:bottom-[68px] portrait:max-h-[58%]">
+            <div className="pop-in absolute z-10 overflow-y-auto rounded-2xl bg-white/95 p-4 text-slate-900 shadow-2xl backdrop-blur landscape:p-3 landscape:bottom-3 landscape:right-3 landscape:top-[calc(max(env(safe-area-inset-top),8px)+44px)] landscape:w-[min(440px,50vw)] portrait:inset-x-2 portrait:bottom-[68px] portrait:top-[calc(max(env(safe-area-inset-top),8px)+52px+56.25vw)]">
               <button
                 onClick={() => setPanelOpen(false)}
                 className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full bg-slate-100 text-xs text-slate-500"
@@ -518,7 +531,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
                 ▾
               </button>
               <div className="landscape:hidden">{demoEl}</div>
-              {panel}
+              {panelCompact}
             </div>
           ) : (
             <button
@@ -636,6 +649,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
 
 function ActivityPanel({
   timedOpen,
+  compact,
   state,
   offset,
   answers,
@@ -644,6 +658,8 @@ function ActivityPanel({
   total,
 }: {
   timedOpen: boolean;
+  /** 全屏小卡片：字和按钮小一点，一屏放得下 */
+  compact?: boolean;
   state: LiveState;
   offset: number;
   answers: Record<string, MyAnswer>;
@@ -679,7 +695,7 @@ function ActivityPanel({
           <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-xs font-bold text-brand">📊 投票</span>
           <span className="text-xs text-slate-400">{state.closed ? "已截止" : "进行中"}</span>
         </div>
-        <h3 className="mb-4 text-lg font-bold leading-snug">{a.question}</h3>
+        <h3 className={`${compact ? "mb-2 text-base" : "mb-4 text-lg"} font-bold leading-snug`}>{a.question}</h3>
         {showResults ? (
           <>
             <ResultBars options={a.options} counts={state.counts} mine={mine?.choice} />
@@ -691,7 +707,7 @@ function ActivityPanel({
               <button
                 key={i}
                 onClick={() => onAnswer(a.id, i)}
-                className="w-full rounded-xl border-2 border-slate-200 px-4 py-3 text-left text-[15px] font-medium transition active:scale-[0.98] active:border-brand"
+                className={`w-full rounded-xl border-2 border-slate-200 px-4 ${compact ? "py-2 text-sm" : "py-3 text-[15px]"} text-left font-medium transition active:scale-[0.98] active:border-brand`}
               >
                 {o}
               </button>
@@ -709,7 +725,7 @@ function ActivityPanel({
           {timedOpen && state.phase === "question" && <TimerRing ms={remaining} total={a.duration_sec * 1000} />}
           <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-xs font-bold text-brand">💬 课堂讨论</span>
         </div>
-        <h3 className="mt-2 text-lg font-bold leading-snug">{a.question}</h3>
+        <h3 className={`mt-2 ${compact ? "text-base" : "text-lg"} font-bold leading-snug`}>{a.question}</h3>
         {state.phase === "question" ? (
           <p className="mt-4 rounded-2xl bg-slate-50 p-4 text-center text-sm text-slate-600">
             {timedOpen && !remaining ? "本轮讨论已结束，等待公布参考答案…" : "✍️ 在下面的聊天室打出你的答案，老师稍后会公布参考答案"}
@@ -728,13 +744,13 @@ function ActivityPanel({
     return (
       <div className="pop-in" key={a.id + "r"}>
         <div
-          className={`mb-4 rounded-2xl p-4 text-center text-white ${
-            !mine ? "bg-slate-500" : right ? "bg-k-green" : "bg-k-red"
+          className={`${compact ? "mb-2 p-2" : "mb-4 p-4"} rounded-2xl text-center text-white ${
+            !mine || mine.elsewhere ? "bg-slate-500" : right ? "bg-k-green" : "bg-k-red"
           }`}
         >
-          <div className="text-3xl">{!mine ? "⏰" : right ? "🎉" : "😅"}</div>
+          <div className={compact ? "text-xl" : "text-3xl"}>{!mine ? "⏰" : mine.elsewhere ? "📱" : right ? "🎉" : "😅"}</div>
           <div className="mt-1 text-xl font-extrabold">
-            {!mine ? "这题没有作答" : right ? `答对了！+${mine.points}` : "答错了，下一题加油！"}
+            {!mine ? "这题没有作答" : mine.elsewhere ? "你在另一部设备作答了" : right ? `答对了！+${mine.points}` : "答错了，下一题加油！"}
           </div>
           <div className="mt-1 text-sm text-white/80">总分 {total}</div>
         </div>
@@ -752,7 +768,7 @@ function ActivityPanel({
         <TimerRing ms={remaining} total={total_ms} />
         <div className="min-w-0">
           <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-700">⚡ 限时抢答</span>
-          <h3 className="mt-1 text-lg font-bold leading-snug">{a.question}</h3>
+          <h3 className={`mt-1 ${compact ? "text-[15px]" : "text-lg"} font-bold leading-snug`}>{a.question}</h3>
         </div>
       </div>
       {mine ? (
@@ -771,10 +787,10 @@ function ActivityPanel({
             <button
               key={i}
               onClick={() => onAnswer(a.id, i)}
-              className={`${TILES[i].bg} ${a.options.length % 2 === 1 && i === a.options.length - 1 ? "col-span-2" : ""} flex ${a.options.length > 4 ? "min-h-[60px]" : "min-h-[72px]"} flex-col items-start justify-between rounded-xl p-3 text-left text-white shadow-md transition active:scale-95`}
+              className={`${TILES[i].bg} ${a.options.length % 2 === 1 && i === a.options.length - 1 ? "col-span-2" : ""} flex ${compact ? "min-h-[44px] p-2" : a.options.length > 4 ? "min-h-[60px] p-3" : "min-h-[72px] p-3"} flex-col items-start justify-between rounded-xl text-left text-white shadow-md transition active:scale-95`}
             >
-              <span className="text-xl">{TILES[i].shape}</span>
-              <span className="text-[15px] font-bold leading-tight">{o}</span>
+              <span className={compact ? "text-sm leading-none" : "text-xl"}>{TILES[i].shape}</span>
+              <span className={`${compact ? "text-[13px]" : "text-[15px]"} font-bold leading-tight`}>{o}</span>
             </button>
           ))}
         </div>

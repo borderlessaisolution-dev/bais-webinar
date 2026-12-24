@@ -452,34 +452,38 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   return (
     <div className="flex min-h-dvh flex-col bg-slate-100 lg:h-dvh">
       {/* 顶部 */}
-      <header className="flex flex-wrap items-center gap-2 bg-ink px-3 py-2 text-white">
-        <p className="min-w-0 flex-1 truncate font-semibold">
-          🎙 {w.cohort}
-          {nowMs !== null && scheduleStatus(c.days, nowMs).phase === "live" && (
-            <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-bold">● 直播时间</span>
-          )}
-        </p>
-        <nav className="flex gap-1 text-sm font-semibold">
+      <header className="flex flex-col gap-2 bg-ink px-3 py-2 text-white lg:flex-row lg:items-center">
+        <div className="flex min-w-0 items-center gap-2 lg:flex-1">
+          <p className="min-w-0 flex-1 truncate font-semibold">
+            🎙 {w.cohort}
+            {nowMs !== null && scheduleStatus(c.days, nowMs).phase === "live" && (
+              <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-bold">● 直播时间</span>
+            )}
+          </p>
+          <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {count} 人在线</span>
+        </div>
+        <nav className="-mx-3 flex gap-1 overflow-x-auto whitespace-nowrap px-3 text-sm font-semibold [scrollbar-width:none] lg:mx-0 lg:px-0">
           {(
             [
-              ["live", "🎬 直播"],
-              ["bank", `📝 题库（${acts.length}）`],
-              ["sales", "💰 报名"],
-              ["regs", "👥 名单"],
-              ["content", "📄 页面"],
+              ["live", "🎬", "直播", ""],
+              ["bank", "📝", "题库", `（${acts.length}）`],
+              ["sales", "💰", "报名", ""],
+              ["regs", "👥", "名单", ""],
+              ["content", "📄", "页面", ""],
             ] as const
-          ).map(([k, l]) => (
+          ).map(([k, icon, l, extra]) => (
             <button
               key={k}
               onClick={() => setTab(k)}
-              className={`rounded-lg px-2.5 py-1.5 ${tab === k ? "bg-white text-ink" : "text-white/70 hover:bg-white/10"}`}
+              className={`shrink-0 rounded-lg px-2.5 py-1.5 ${tab === k ? "bg-white text-ink" : "text-white/70 hover:bg-white/10"}`}
             >
+              <span className="hidden sm:inline">{icon} </span>
               {l}
+              <span className="hidden sm:inline">{extra}</span>
             </button>
           ))}
+          <GroupLink w={w} hostKey={hostKey} />
         </nav>
-        <GroupLink w={w} hostKey={hostKey} />
-        <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {count} 人在线</span>
       </header>
 
       {(kicked || connState === ConnectionState.Disconnected) && (
@@ -570,7 +574,7 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
           </section>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 lg:overflow-y-auto">
           <div className="mx-auto max-w-3xl p-4">
             {tab === "sales" && <Sales w={w} hostKey={hostKey} offer={offer} toggleOffer={toggleOffer} />}
             {tab === "bank" && <ResetBox act={act} />}
@@ -910,19 +914,25 @@ function GroupLink({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
     }
   }
   return (
-    <div className="relative">
+    <>
       <button
         onClick={() => {
           setOpen((x) => !x);
           if (!link) make();
         }}
-        className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold hover:bg-white/20"
+        className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1.5 text-sm font-semibold hover:bg-white/20"
       >
-        🔗 免注册入场链接
+        🔗<span className="hidden sm:inline"> 入场</span>链接
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-[340px] rounded-2xl bg-white p-4 text-slate-900 shadow-2xl">
-          <p className="text-sm font-bold">团体免注册入场链接</p>
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-3 pt-20 lg:items-start lg:justify-end lg:pr-4 lg:pt-14" onClick={() => setOpen(false)}>
+        <div onClick={(e) => e.stopPropagation()} className="pop-in w-full max-w-[380px] whitespace-normal rounded-2xl bg-white p-4 text-left text-slate-900 shadow-2xl">
+          <div className="flex items-start gap-2">
+            <p className="flex-1 text-sm font-bold">团体免注册入场链接</p>
+            <button onClick={() => setOpen(false)} aria-label="关闭" className="grid h-7 w-7 place-items-center rounded-full bg-slate-100 text-xs text-slate-500">
+              ✕
+            </button>
+          </div>
           <p className="mt-1 text-xs text-slate-500">
             发给没在报名页注册的团体（例如 JB 的学生）。打开链接，只要填名字就能直接进教室，名单会标记这个团体。
           </p>
@@ -963,8 +973,9 @@ function GroupLink({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
             </>
           )}
         </div>
+        </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -1070,9 +1081,9 @@ function Bank({
               </button>
             ))}
           </div>
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex items-center gap-2 whitespace-nowrap text-sm">
             哪一晚
-            <select value={f.day} onChange={(e) => setF({ ...f, day: e.target.value })} className={inp + " w-auto"}>
+            <select value={f.day} onChange={(e) => setF({ ...f, day: e.target.value })} className={inp + " min-w-0 flex-1"}>
               {days.map((d) => (
                 <option key={d.key} value={d.key}>
                   {d.label} {d.theme}
@@ -1318,7 +1329,7 @@ function ContentEditor({ w, hostKey }: { w: WebinarConfig; hostKey: string }) {
                   value={a.text}
                   onChange={(e) => setDay(i, { agenda: d.agenda.map((x, j) => (j === k ? { ...x, text: e.target.value } : x)) })}
                 />
-                <button type="button" className="text-xs text-red-400" onClick={() => setDay(i, { agenda: d.agenda.filter((_, j) => j !== k) })}>
+                <button type="button" className="shrink-0 whitespace-nowrap text-xs text-red-400" onClick={() => setDay(i, { agenda: d.agenda.filter((_, j) => j !== k) })}>
                   删除
                 </button>
               </div>
