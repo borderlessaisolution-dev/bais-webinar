@@ -24,7 +24,8 @@ const { POST: host } = await import("../src/app/api/host/state/route.ts");
 const { POST: answer } = await import("../src/app/api/answer/route.ts");
 const { GET: bank } = await import("../src/app/api/host/activities/route.ts");
 const { sampleActivities } = await import("../src/lib/samples.ts");
-const { BOT_NAMES, botMessage, roundKey, example, QuietRound } = await import("../src/lib/qa.ts");
+const { BOT_NAMES, botMessage, roundKey, QuietRound } = await import("../src/lib/qa.ts");
+const { discussionLine } = await import("../src/lib/discussion.ts");
 const slug = "lansidai";
 const headers = { "x-host-key": process.env.HOST_KEY };
 const s = store();
@@ -57,24 +58,50 @@ test("30 distinct named assistants, wrap after the last speaker", () => {
   assert.equal(botMessage("q", 30, "A", now).name, BOT_NAMES[0]);
   assert.equal(botMessage("q", 0, "A", now).bot, true);
 });
-test("all ten seeded questions have a 30s window and a nonempty example", async () => {
+test("all ten seeded questions have a 30s window and three distinct conversational cues", async () => {
   assert.equal(activities.length, 10);
   assert.ok(sampleActivities(slug).every(a => a.duration_sec === 30));
   for (const a of activities) {
     const st = await start(a);
     assert.equal(st.activity.duration_sec, 30);
-    assert.ok(example(st, a));
+    const variants = new Set([0, 1, 2].map(i =>
+      discussionLine({ ...st, startedAt: st.startedAt + i }, a)));
+    assert.equal(variants.size, 3);
+    for (const line of variants) {
+      assert.ok(line && line.length <= 60 && line.includes("？"));
+      assert.doesNotMatch(line, /参考答案|讲解：|我选「|机器人|正确答案/);
+      assert.ok(!line.includes(a.explanation.split("：").at(-1)));
+      if (a.type === "quiz") {
+        const choice = a.options[a.correct_index];
+        assert.ok(!line.includes("我选" + choice));
+        if (choice.length > 1) assert.ok(!line.includes(choice));
+      }
+    }
     assert.equal(st.explanation ?? null, null);
     assert.equal(st.activity.correct_index, undefined);
   }
 });
+test("edited quizzes do not quote choices or use the old cue", async () => {
+  const custom = await s.upsertActivity({ ...quiz, id: "custom", question: "新题目",
+    options: ["选项甲", "选项乙"], explanation: "未公开的讲解" });
+  const st = await start(custom);
+  assert.equal(discussionLine(st, { ...custom, options: ["a", "b"] }), null);
+  assert.equal(discussionLine(st, { ...custom, correct_index: null }), null);
+  for (let i = 0; i < 3; i++) {
+    const turn = { ...st, startedAt: st.startedAt + i };
+    const cue = discussionLine(turn, custom);
+    assert.doesNotMatch(cue, /选项甲|选项乙|未公开/);
+    assert.equal(cue, discussionLine(turn, { ...custom, correct_index: 1 }));
+  }
+});
+
 test("at 9.999s no bot, at 10s just one winner across 30 concurrent calls", async () => {
   const st = await start();
   now += 9999;
   assert.equal(await ask(st), null);
   now++;
   const replies = await Promise.all(Array.from({ length: 30 }, () => ask(st)));
-  assert.deepEqual(replies.filter(Boolean), [example(st, open)]);
+  assert.deepEqual(replies.filter(Boolean), [discussionLine(st, open)]);
   assert.equal(await ask(st), null);
   assert.equal((await s.getState(slug)).phase, "question");
 });
@@ -116,7 +143,9 @@ test("a bot does not score, block a later learner, or reveal the quiz early", as
   await command("reset");
   const st = await start(quiz);
   now += 10500;
-  assert.ok((await ask(st)).includes(quiz.options[quiz.correct_index]));
+  const cue = await ask(st);
+  assert.equal(cue, discussionLine(st, quiz));
+  assert.ok(cue.includes("？"));
   assert.equal((await command("refresh")).answered, 0);
   assert.deepEqual(await s.leaderboard(slug), []);
   assert.equal((await s.getState(slug)).correctIndex, null);
@@ -145,10 +174,17 @@ test("timeouts, early reveal, replacing a question and disconnects cannot trigge
   await command("idle");
   assert.equal(await ask(next), null);
 });
-test("no example when missing, no poll automation, no unauthenticated claim", async () => {
+test("safe fallback on edits, no poll automation or unauthenticated claim", async () => {
   const st = await start();
-  assert.equal(example(st, { ...open, explanation: "" }), null);
-  assert.equal(example(st, { ...open, question: "other" }), null);
+  const generic = discussionLine(st, { ...open, explanation: "" });
+  assert.ok(generic.includes("？"));
+  assert.notEqual(generic, discussionLine(st, open));
+  assert.equal(discussionLine(st, { ...open, explanation: "未公开的讲解" }), generic);
+  assert.equal(discussionLine(st, { ...open, webinar_slug: "other" }), null);
+  assert.equal(discussionLine(st, null), null);
+  assert.equal(discussionLine({ ...st, phase: "reveal" }, open), null);
+  assert.equal(discussionLine(st, { ...open, sort: 999 }), discussionLine(st, open));
+  assert.equal(discussionLine(st, { ...open, question: "other" }), null);
   now += 10500;
   assert.equal((await post(host, { action: "assistant", key: roundKey(st) }, {})).status, 401);
   const poll = await s.upsertActivity({ ...quiz, id: "poll", type: "poll", duration_sec: 45 });
@@ -158,7 +194,7 @@ test("no example when missing, no poll automation, no unauthenticated claim", as
   assert.equal(await ask(p), null);
 });
 
-test("timer runs once after 10 seconds, with one example even on a silent 30s round", async t => {
+test("timer runs once after 10 seconds, with one cue even on a silent 30s round", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const st = await start();
   const q = new QuietRound();
@@ -176,7 +212,7 @@ test("timer runs once after 10 seconds, with one example even on a silent 30s ro
   now += 251;
   t.mock.timers.tick(251);
   await new Promise(done => setImmediate(done));
-  assert.deepEqual(messages, [example(st, open)]);
+  assert.deepEqual(messages, [discussionLine(st, open)]);
   now += 19750;
   t.mock.timers.tick(19750);
   assert.equal(requests, 1);

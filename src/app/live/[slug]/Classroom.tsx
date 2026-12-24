@@ -371,7 +371,8 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
           <div className={`${tab === "act" ? "flex-1" : "hidden"} min-h-0 overflow-y-auto p-4 md:block md:flex-none`}>
             {demo && (
               <p role="status" className="mb-3 rounded-xl bg-lavender/50 p-3 text-sm md:hidden">
-                <b className="text-brand">🤖 机器人 · {demo.name} </b>{demo.text}
+                <b className="mr-1.5 text-brand">{demo.name}</b>{demo.text}
+                <span className="mt-1 block text-xs text-slate-500">紫色名字是虚拟同学，欢迎说说你的想法。</span>
               </p>
             )}
             <ActivityPanel timedOpen={w.slug === "lansidai"} state={state} offset={offset} answers={answers} onAnswer={answer} meId={me.id} total={total} />

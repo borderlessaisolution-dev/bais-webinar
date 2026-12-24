@@ -1,11 +1,14 @@
-import type { Activity, ChatMsg, LiveState } from "./types";
+import type { ChatMsg, LiveState } from "./types";
 
 export const QA_SECONDS = 30;
 export const WAIT_MS = 10_000;
 export const BOT_NAMES = [
-  "小蓝", "小茉", "小葵", "小橙", "小岚", "小星", "小竹", "小桃", "小禾", "小雨",
-  "小晴", "小满", "小柚", "小菲", "小雪", "小安", "小鹿", "小萤", "小夏", "小月",
-  "小梅", "小羽", "小梨", "小朵", "小荷", "小米", "小溪", "小麦", "小铃", "小贝",
+  "Mei Ling Tan", "李佳欣", "Yee Wen Lim", "黄欣怡", "Joanne Goh",
+  "王凯雯", "Siew Mei Chan", "陈慧敏", "Jia Hui Teh", "Pei Shan Liew",
+  "刘慧恩", "Carmen Yap", "蔡静雯", "Wei Ling Ooi", "Elaine Lau",
+  "周佳颖", "Xin Yi Koh", "郑丽珊", "Wai Yee Ho", "Mandy Yeo",
+  "王美琪", "Shu Fen Lim", "颜诗敏", "Chui Ling Foo", "Rachel Toh",
+  "陈慧婷", "Jia Min Sim", "彭雪莉", "Kelly Khoo", "苏佩仪",
 ] as const;
 
 export type Question = Extract<LiveState, { kind: "open" | "quiz" }>;
@@ -20,20 +23,6 @@ export function roundKey(s: Question) {
 export function eligible(s: LiveState, key: string, now: number): s is Question {
   return isQuestion(s) && !s.assistantClaimed && key === roundKey(s) &&
     now >= s.startedAt + WAIT_MS && now < s.startedAt + s.activity.duration_sec * 1000;
-}
-
-// Never invent an answer or use a bank entry edited to a different question mid-round.
-export function example(s: Question, a: Activity | null): string | null {
-  if (!a || a.id !== s.activity.id || a.type !== s.kind || a.question !== s.activity.question) return null;
-  if (s.kind === "quiz") {
-    if (a.correct_index == null || JSON.stringify(a.options) !== JSON.stringify(s.activity.options)) return null;
-    const choice = a.options[a.correct_index]?.trim();
-    return choice ? "我选「" + choice + "」。" : null;
-  }
-  const text = a.explanation?.replace(/^\s*(?:参考答案|答案|讲解)\s*[:：]\s*/, "").trim();
-  const sentence = text?.split(/(?<=[。！？])|\n/)[0]?.trim();
-  if (!sentence) return null;
-  return sentence.length <= 200 ? sentence : sentence.slice(0, 199) + "…";
 }
 
 export function botMessage(key: string, index: number, text: string, ts: number): ChatMsg {
