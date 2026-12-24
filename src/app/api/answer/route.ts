@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   const st = await s.getState(slug);
   const choice = Number(b.choice);
   if (st.kind !== "poll" && st.kind !== "quiz") return bad("目前没有题目");
-  if (st.activity.id !== b.activityId) return bad("这一题已经结束");
+  if ((b.startedAt !== undefined && st.startedAt !== b.startedAt) || st.activity.id !== b.activityId) return bad("这一题已经结束");
   if (!Number.isInteger(choice) || choice < 0 || choice >= st.activity.options.length)
     return bad("选项不对");
 
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
     if (st.closed) return bad("投票已截止");
   } else {
     const limit = st.activity.duration_sec * 1000;
-    if (st.phase !== "question" || elapsed > limit + GRACE_MS) return bad("时间到了");
+    if (st.phase !== "question" || elapsed >= limit + (slug === "lansidai" ? 0 : GRACE_MS)) return bad("时间到了");
     const act = await s.getActivity(st.activity.id);
     correct = act?.correct_index === choice;
     points = correct ? Math.round(1000 * (1 - Math.min(elapsed, limit) / limit / 2)) : 0;

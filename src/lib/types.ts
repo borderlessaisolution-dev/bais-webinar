@@ -36,6 +36,7 @@ export type LiveState =
       activity: PublicActivity;
       startedAt: number;
       phase: "question" | "reveal";
+      assistantClaimed?: boolean;
       correctIndex: number | null;
       counts: number[];
       explanation?: string | null;
@@ -46,6 +47,7 @@ export type LiveState =
       activity: PublicActivity;
       startedAt: number;
       phase: "question" | "reveal";
+      assistantClaimed?: boolean;
       explanation: string | null;
     }
   | { kind: "leaderboard"; v: number; top: LeaderRow[] };
@@ -75,7 +77,7 @@ export type Registration = {
   attendance?: Record<string, string>;
 };
 
-export type ChatMsg = { id: string; name: string; text: string; ts: number; host?: boolean };
+export type ChatMsg = { id: string; name: string; text: string; ts: number; host?: boolean; bot?: boolean };
 
 export type CourseSession = {
   id: string;

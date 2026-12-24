@@ -106,8 +106,8 @@ export function ChatList({ msgs, compact }: { msgs: ChatMsg[]; compact?: boolean
       {msgs.length === 0 && <p className="py-6 text-center text-sm text-slate-400">还没有留言，打个招呼吧 👋</p>}
       {msgs.map((m) => (
         <div key={m.id} className="text-[14px] leading-snug">
-          <span className={`mr-1.5 font-semibold ${m.host ? "text-amber-600" : "text-slate-500"}`}>
-            {m.host ? "👩‍🏫 " : ""}
+          <span className={`mr-1.5 font-semibold ${m.bot ? "text-brand" : m.host ? "text-amber-600" : "text-slate-500"}`}>
+            {m.bot ? "🤖 机器人 · " : m.host ? "👩‍🏫 " : ""}
             {m.name}
           </span>
           <span className={m.host ? "font-medium text-slate-900" : "text-slate-800"}>{m.text}</span>
@@ -186,9 +186,9 @@ export function useRemaining(state: LiveState, offset: number) {
     const t = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(t);
   }, []);
-  if (state.kind !== "quiz" && state.kind !== "poll") return 0;
+  if (state.kind !== "quiz" && state.kind !== "poll" && state.kind !== "open") return 0;
   const end = state.startedAt + state.activity.duration_sec * 1000;
-  return Math.max(0, end - (now + offset));
+  return Math.min(state.activity.duration_sec * 1000, Math.max(0, end - (now + offset)));
 }
 
 export function TimerRing({ ms, total }: { ms: number; total: number }) {

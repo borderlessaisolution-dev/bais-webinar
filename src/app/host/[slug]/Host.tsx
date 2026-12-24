@@ -7,7 +7,8 @@ import {
   useLocalParticipant,
   useRoomContext,
 } from "@livekit/components-react";
-import { RoomEvent } from "livekit-client";
+import { BOT_NAMES, QuietRound, botMessage, isQuestion, roundKey } from "@/lib/qa";
+import { ConnectionState, RoomEvent } from "livekit-client";
 import { scheduleStatus, type Content, type WebinarConfig } from "@/lib/config";
 import type { Activity, ChatMsg, LiveState, Order, SessionAvail } from "@/lib/types";
 import { api, dec, enc, fmtDate, fromLocalInput, money, toLocalInput, useNowMs } from "@/lib/client";
@@ -103,6 +104,19 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   const [mediaErr, setMediaErr] = useState("");
   const floaters = useFloaters();
   const busy = useRef(false);
+  const quiet = useRef(new QuietRound());
+  const [offset, setOffset] = useState(0);
+  const offsetRef = useRef(0);
+  const nextBot = useRef(0);
+  useEffect(() => {
+    try { nextBot.current = Number(localStorage.getItem("qa-next-" + w.slug)) || 0; } catch {}
+    const stop = () => quiet.current.stop();
+    room.on(RoomEvent.Reconnecting, stop).on(RoomEvent.Disconnected, stop);
+    return () => {
+      stop();
+      room.off(RoomEvent.Reconnecting, stop).off(RoomEvent.Disconnected, stop);
+    };
+  }, [room, w.slug]);
 
   const loadActs = useCallback(async () => {
     const r = await api<{ activities: Activity[] }>(`/api/host/activities?slug=${w.slug}`, undefined, hostKey);
@@ -138,16 +152,23 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   const queue = useRef<Promise<void>>(Promise.resolve());
   const stateRef = useRef(state);
   const act = useCallback(
-    (action: string, activityId?: string) => {
+    (action: string, activityId?: string, expectedStart?: number) => {
+      if (action !== "refresh") quiet.current.stop();
       if (action === "refresh" && busy.current) return queue.current;
       if (action !== "refresh") busy.current = true;
       const run = async () => {
         try {
-          const r = await api<{ state: LiveState; answered: number; hostCounts?: number[] }>(
+          const r = await api<{ state: LiveState; answered: number; hostCounts?: number[]; now: number }>(
             "/api/host/state",
-            { slug: w.slug, action, activityId },
+            { slug: w.slug, action, activityId, expectedStart },
             hostKey
           );
+          if (action === "start" || !stateRef.current.v) {
+            offsetRef.current = r.now - Date.now();
+            setOffset(offsetRef.current);
+          }
+          if (action === "start" && w.slug === "lansidai" && room.state === ConnectionState.Connected)
+            quiet.current.start(r.state);
           setAnswered(r.answered);
           if (action === "start") setHostCounts(null);
           if (r.hostCounts) setHostCounts(r.hostCounts);
@@ -164,7 +185,7 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
       queue.current = queue.current.then(run);
       return queue.current;
     },
-    [w.slug, hostKey, broadcast]
+    [w.slug, hostKey, broadcast, room]
   );
 
   useEffect(() => {
@@ -183,37 +204,74 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   }, []);
 
   // ---- 进行中：每 2 秒刷新票数；时间到自动截止 / 公布 ----
-  const remaining = useRemaining(state, 0);
-  const live = (state.kind === "poll" && !state.closed) || (state.kind === "quiz" && state.phase === "question");
+  const remaining = useRemaining(state, offset);
+  const timing = (state.kind === "poll" && !state.closed) ||
+    (isQuestion(state) && (state.kind === "quiz" || w.slug === "lansidai"));
+  const start = "startedAt" in state ? state.startedAt : null;
+  const refreshCounts = timing && state.kind !== "open";
   useEffect(() => {
-    if (!live) return;
+    if (!refreshCounts) return;
     const t = setInterval(() => act("refresh"), 2000);
     return () => clearInterval(t);
-  }, [live, act, state.v]);
-  const autoDone = useRef<string>("");
+  }, [refreshCounts, act, start]);
   useEffect(() => {
-    if (!live || remaining > 0 || !("activity" in state)) return;
-    const tag = state.activity.id + state.startedAt;
-    if (autoDone.current === tag) return;
-    autoDone.current = tag;
-    const action = state.kind === "poll" ? "close" : "reveal";
-    const id = state.activity.id;
-    // 时间到：投票自动截止；抢答多等 1.5 秒（网络宽限）再自动公布
-    setTimeout(() => {
+    if (!timing || remaining > 0 || start === null) return;
+    const delay = state.kind === "quiz" && w.slug !== "lansidai" ? 1500 : 0;
+    let stopped = false;
+    let t = setTimeout(finish, delay);
+    async function finish() {
       const cur = stateRef.current;
-      if ("activity" in cur && cur.activity.id === id) act(action);
-    }, action === "reveal" ? 1500 : 0);
-  }, [live, remaining, state, act]);
+      if (stopped || !("activity" in cur) || cur.startedAt !== start) return;
+      if (busy.current) { t = setTimeout(finish, 500); return; }
+      await act(cur.kind === "poll" ? "close" : "reveal", undefined, cur.startedAt);
+      // Retry a failed request, but never carry a timeout into the next round.
+      const latest = stateRef.current;
+      if (!stopped && "startedAt" in latest && latest.startedAt === start &&
+          (latest.kind === "poll" ? !latest.closed : latest.phase === "question"))
+        t = setTimeout(finish, 1500);
+    }
+    return () => { stopped = true; clearTimeout(t); };
+  }, [timing, remaining, start, state.kind, w.slug, act]);
 
   // ---- 聊天 / 表情 ----
   const pushMsg = (m: ChatMsg) => setMsgs((c) => [...c.slice(-200), m]);
   const chat = useDataChannel("chat", (m) => {
     try {
       const p = JSON.parse(dec.decode(m.payload));
+      quiet.current.observe(m.from?.identity, p.text, p.round);
       pushMsg({ id: p.id, text: String(p.text).slice(0, 200), name: m.from?.name || "学员", ts: Date.now() });
     } catch {}
   });
   const react = useDataChannel("react", (m) => floaters.add(dec.decode(m.payload).slice(0, 4)));
+  // A click reaches the host immediately, even if the answer API is still saving.
+  useDataChannel("qa-intent", (m) => {
+    quiet.current.observe(m.from?.identity, "choice", dec.decode(m.payload));
+  });
+  const key = isQuestion(state) ? roundKey(state) : "";
+  const sendBot = useRef(chat.send);
+  useEffect(() => { sendBot.current = chat.send; });
+  useEffect(() => {
+    if (!key || w.slug !== "lansidai") return;
+    const watcher = quiet.current;
+    return watcher.schedule(
+      () => !busy.current && room.state === ConnectionState.Connected &&
+        watcher.canSend(stateRef.current, key, Date.now() + offsetRef.current),
+      async () => {
+        const { text } = await api<{ text: string | null }>("/api/host/state",
+          { slug: w.slug, action: "assistant", key }, hostKey);
+        return text;
+      },
+      async (text) => {
+        const msg = botMessage(key, nextBot.current, text, Date.now());
+        await sendBot.current(enc.encode(JSON.stringify({ ...msg, round: key })),
+          { reliable: true, topic: "chat" });
+        nextBot.current = (nextBot.current + 1) % BOT_NAMES.length;
+        try { localStorage.setItem("qa-next-" + w.slug, String(nextBot.current)); } catch {}
+        setMsgs(c => [...c.slice(-200), msg]);
+      }
+    );
+  }, [key, room, w.slug, hostKey]);
+
   function sendChat(text: string) {
     const id = crypto.randomUUID();
     chat.send(enc.encode(JSON.stringify({ id, text })), { reliable: true, topic: "chat" }).catch(() => {});
@@ -415,11 +473,16 @@ function Control({
 
         {state.kind === "open" && (
           <>
+            {state.phase === "question" && w.slug === "lansidai" && <TimerRing ms={remaining} total={state.activity.duration_sec * 1000} />}
             <span className="text-xs font-bold text-slate-400">
               {state.phase === "reveal" ? "💬 讨论题 · 已公布参考答案" : "💬 讨论题进行中（学员在聊天室回答）"}
             </span>
             <h3 className="font-bold leading-snug">{state.activity.question}</h3>
           </>
+        )}
+
+        {w.slug === "lansidai" && isQuestion(state) && (
+          <p className="mt-2 text-xs text-slate-500">30 秒一轮 · 前 10 秒无人回答时，一位机器人会在聊天区示范作答，不计分。</p>
         )}
 
         {/* 老师看得到的答案 + 讲解（公布前学员看不到） */}
@@ -531,7 +594,7 @@ function Bank({
     question: "",
     options: ["", "", "", "", ""],
     correct_index: 0,
-    duration_sec: 20,
+    duration_sec: 30,
     explanation: "",
     day: days[0]?.key ?? "",
   };
@@ -579,7 +642,7 @@ function Bank({
               <button
                 type="button"
                 key={t}
-                onClick={() => setF({ ...f, type: t, duration_sec: t === "quiz" ? 20 : 30 })}
+                onClick={() => setF({ ...f, type: t, duration_sec: 30 })}
                 className={`rounded-lg px-1 py-2 text-xs font-semibold ${f.type === t ? "bg-brand text-white" : "bg-slate-100"}`}
               >
                 {typeLabel[t]}
@@ -626,11 +689,13 @@ function Bank({
           <textarea
             value={f.explanation}
             onChange={(e) => setF({ ...f, explanation: e.target.value })}
-            placeholder={f.type === "open" ? "参考答案 / 讲解（老师按「公布」后学员才看到）" : "讲解（公布答案时显示，可不填）"}
+            placeholder={f.type === "open" && w.slug === "lansidai" ? "参考答案 / 讲解（无人回答时，机器人会示范第一句）" : "讲解（公布答案时显示，可不填）"}
             rows={3}
             className={inp}
           />
-          {f.type !== "open" && (
+          {w.slug === "lansidai" && f.type !== "poll" ? (
+            <p className="text-xs text-slate-500">每轮 30 秒 · 前 10 秒优先让学员回答</p>
+          ) : f.type !== "open" && (
             <label className="flex items-center gap-2 text-sm">
               时间（秒）
               <input
@@ -662,7 +727,7 @@ function Bank({
                 <span className="mt-0.5 text-xs text-slate-400">Q{i + 1}</span>
                 <div className="min-w-0 flex-1">
                   <span className={`text-xs font-bold ${a.type === "quiz" ? "text-amber-600" : "text-brand"}`}>
-                    {a.type === "quiz" ? `⚡ 抢答 · ${a.duration_sec}s` : a.type === "open" ? "💬 讨论题" : `📊 投票 · ${a.duration_sec}s`}
+                    {a.type === "quiz" ? `⚡ 抢答 · ${a.duration_sec}s` : a.type === "open" ? (w.slug === "lansidai" ? "💬 讨论题 · 30s" : "💬 讨论题") : `📊 投票 · ${a.duration_sec}s`}
                   </span>
                   <p className="font-semibold leading-snug">{a.question}</p>
                   {a.options.length > 0 && (

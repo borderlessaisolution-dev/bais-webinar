@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { QA_SECONDS } from "@/lib/qa";
 import { sampleActivities } from "@/lib/samples";
 import { bad, isHost } from "@/lib/server";
 import { store } from "@/lib/store";
@@ -13,6 +14,7 @@ export async function GET(req: Request) {
     for (const a of sampleActivities(slug)) await s.upsertActivity(a);
     list = await s.listActivities(slug);
   }
+  if (slug === "lansidai") list = list.map(a => a.type === "poll" ? a : { ...a, duration_sec: QA_SECONDS });
   return NextResponse.json({ activities: list });
 }
 
@@ -39,7 +41,7 @@ export async function POST(req: Request) {
     correct_index: type === "quiz" ? ci : null,
     explanation: b.explanation ? String(b.explanation).trim().slice(0, 1000) || null : null,
     day: b.day ? String(b.day).slice(0, 20) : null,
-    duration_sec: Math.min(120, Math.max(5, Number(b.duration_sec) || (type === "quiz" ? 15 : 30))),
+    duration_sec: b.slug === "lansidai" && type !== "poll" ? QA_SECONDS : Math.min(120, Math.max(5, Number(b.duration_sec) || 30)),
     sort: Number(b.sort) || Date.now() % 1e9,
   });
   return NextResponse.json({ activity: a });

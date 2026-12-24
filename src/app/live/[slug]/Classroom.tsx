@@ -11,6 +11,7 @@ import {
 } from "@livekit/components-react";
 import { ConnectionState, RoomEvent } from "livekit-client";
 import { scheduleStatus, type Content, type WebinarConfig } from "@/lib/config";
+import { BOT_NAMES, isQuestion, roundKey } from "@/lib/qa";
 import type { ChatMsg, LiveState } from "@/lib/types";
 import { api, dec, dmy, enc, loadPass, money, savePass, timeRange, useNowMs } from "@/lib/client";
 import {
@@ -181,7 +182,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   const applyState = useCallback((s: LiveState) => {
     const cur = stateRef.current;
     if (s.v < cur.v) return; // 旧消息不理
-    const key = (x: LiveState) => ("activity" in x ? x.activity.id : x.kind);
+    const key = (x: LiveState) => ("activity" in x ? x.activity.id + ":" + x.startedAt : x.kind);
     if (s.kind === "idle") setTab("chat");
     else if (key(s) !== key(cur)) setTab("act"); // 新题目自动跳到互动 tab
     stateRef.current = s;
@@ -229,9 +230,19 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   });
 
   const pushMsg = (m: ChatMsg) => setMsgs((c) => [...c.slice(-120), m]);
+  const lastBotId = useRef("");
   const chat = useDataChannel("chat", (m) => {
     try {
       const p = JSON.parse(dec.decode(m.payload));
+      if (p.bot && m.from?.identity === "host") {
+        const current = stateRef.current;
+        if (!isQuestion(current) || p.round !== roundKey(current) ||
+            p.id !== "qa:" + p.round || p.id === lastBotId.current ||
+            !BOT_NAMES.includes(p.name) || Date.now() + offset >= current.startedAt + current.activity.duration_sec * 1000) return;
+        lastBotId.current = p.id;
+        pushMsg({ id: p.id, name: p.name, text: String(p.text).slice(0, 200), bot: true, ts: Date.now() });
+        return;
+      }
       pushMsg({
         id: p.id,
         text: String(p.text).slice(0, 200),
@@ -245,7 +256,9 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
 
   function sendChat(text: string) {
     const id = crypto.randomUUID();
-    chat.send(enc.encode(JSON.stringify({ id, text })), { reliable: true, topic: "chat" }).catch(() => {});
+    const current = stateRef.current;
+    const round = isQuestion(current) ? roundKey(current) : undefined;
+    chat.send(enc.encode(JSON.stringify({ id, text, round })), { reliable: true, topic: "chat" }).catch(() => {});
     pushMsg({ id, text, name: me.name, ts: Date.now() });
   }
   function sendEmoji(e: string) {
@@ -255,12 +268,20 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
 
   async function answer(activityId: string, choice: number) {
     if (answers[activityId]) return;
+    const current = stateRef.current;
+    if (!("activity" in current) || current.activity.id !== activityId) return;
+    if (w.slug === "lansidai" && current.kind === "quiz" && current.phase === "question") {
+      room.localParticipant.publishData(enc.encode(roundKey(current)), {
+        reliable: true, topic: "qa-intent", destinationIdentities: ["host"],
+      }).catch(() => {});
+    }
     setAnswers((a) => ({ ...a, [activityId]: { choice, points: 0, correct: null, pending: true } }));
     try {
       const r = await api<{ correct: boolean | null; points: number }>("/api/answer", {
         slug: w.slug,
         pass: me.pass,
         activityId,
+        startedAt: current.startedAt,
         choice,
       });
       setAnswers((a) => ({ ...a, [activityId]: { choice, points: r.points, correct: r.correct } }));
@@ -282,6 +303,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   const hiddenId = state.kind === "quiz" && state.phase === "question" ? state.activity.id : null;
   const total = Object.entries(answers).reduce((s, [id, a]) => s + (id === hiddenId ? 0 : a.points || 0), 0);
   const hasAct = state.kind !== "idle";
+  const demo = isQuestion(state) ? msgs.find(m => m.bot && m.id === "qa:" + roundKey(state)) : null;
 
   return (
     <div className="mx-auto flex h-dvh max-w-6xl flex-col bg-white md:grid md:grid-cols-[1fr_360px] md:grid-rows-[auto_1fr]">
@@ -347,7 +369,12 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
 
         {hasAct && (
           <div className={`${tab === "act" ? "flex-1" : "hidden"} min-h-0 overflow-y-auto p-4 md:block md:flex-none`}>
-            <ActivityPanel state={state} offset={offset} answers={answers} onAnswer={answer} meId={me.id} total={total} />
+            {demo && (
+              <p role="status" className="mb-3 rounded-xl bg-lavender/50 p-3 text-sm md:hidden">
+                <b className="text-brand">🤖 机器人 · {demo.name} </b>{demo.text}
+              </p>
+            )}
+            <ActivityPanel timedOpen={w.slug === "lansidai"} state={state} offset={offset} answers={answers} onAnswer={answer} meId={me.id} total={total} />
           </div>
         )}
         {!hasAct && (
@@ -386,6 +413,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
 }
 
 function ActivityPanel({
+  timedOpen,
   state,
   offset,
   answers,
@@ -393,6 +421,7 @@ function ActivityPanel({
   meId,
   total,
 }: {
+  timedOpen: boolean;
   state: LiveState;
   offset: number;
   answers: Record<string, MyAnswer>;
@@ -451,11 +480,14 @@ function ActivityPanel({
   if (state.kind === "open") {
     return (
       <div className="pop-in" key={a.id + state.phase}>
-        <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-xs font-bold text-brand">💬 课堂讨论</span>
+        <div className="flex items-center gap-3">
+          {timedOpen && state.phase === "question" && <TimerRing ms={remaining} total={a.duration_sec * 1000} />}
+          <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-xs font-bold text-brand">💬 课堂讨论</span>
+        </div>
         <h3 className="mt-2 text-lg font-bold leading-snug">{a.question}</h3>
         {state.phase === "question" ? (
           <p className="mt-4 rounded-2xl bg-slate-50 p-4 text-center text-sm text-slate-600">
-            ✍️ 在下面的聊天室打出你的答案，老师稍后会公布参考答案
+            {timedOpen && !remaining ? "本轮讨论已结束，等待公布参考答案…" : "✍️ 在下面的聊天室打出你的答案，老师稍后会公布参考答案"}
           </p>
         ) : (
           <Explain text={state.explanation} title="参考答案 / 讲解" />

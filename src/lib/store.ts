@@ -1,5 +1,5 @@
 import "server-only";
-import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Content } from "./config";
 import type { Activity, LeaderRow, LiveState, Registration } from "./types";
 
@@ -21,6 +21,8 @@ export interface Store {
   getState(slug: string): Promise<LiveState>;
   setState(slug: string, s: LiveState): Promise<void>;
 
+  claimAssistant(slug: string, current: LiveState): Promise<boolean>;
+  answeredSince(slug: string, activityId: string, start: number): Promise<boolean>;
   addResponse(r: {
     webinar_slug: string;
     activity_id: string;
@@ -157,6 +159,23 @@ class SupabaseStore implements Store {
       .upsert({ webinar_slug: slug, state: s, updated_at: new Date().toISOString() });
     if (error) throw error;
   }
+  async answeredSince(slug: string, id: string, start: number) {
+    const { data, error } = await this.db.from("responses").select("id")
+      .eq("webinar_slug", slug).eq("activity_id", id)
+      .gte("created_at", new Date(start).toISOString()).limit(1);
+    if (error) throw error;
+    return !!data?.length;
+  }
+  // One conditional update on the existing JSON record, even across server instances.
+  async claimAssistant(slug: string, current: LiveState) {
+    const { data, error } = await this.db.from("live_state")
+      .update({ state: { ...current, assistantClaimed: true }, updated_at: new Date().toISOString() })
+      .eq("webinar_slug", slug).eq("state->>v", String(current.v))
+      .eq("state->>phase", "question").is("state->>assistantClaimed", null)
+      .select("webinar_slug");
+    if (error) throw error;
+    return data?.length === 1;
+  }
   async addResponse(r: Parameters<Store["addResponse"]>[0]) {
     const { error } = await this.db.from("responses").insert(r);
     if (error) {
@@ -270,6 +289,16 @@ class MemoryStore implements Store {
   }
   async setState(slug: string, s: LiveState) {
     this.m.states[slug] = s;
+  }
+  async answeredSince(slug: string, id: string, start: number) {
+    return this.m.resp.some(r => r.webinar_slug === slug && r.activity_id === id && r.created_at >= start);
+  }
+  async claimAssistant(slug: string, current: LiveState) {
+    const s = this.m.states[slug];
+    if (!s || s.v !== current.v || (s.kind !== "open" && s.kind !== "quiz") ||
+        s.phase !== "question" || s.assistantClaimed) return false;
+    this.m.states[slug] = { ...s, assistantClaimed: true };
+    return true;
   }
   async addResponse(r: Parameters<Store["addResponse"]>[0]) {
     if (this.m.resp.some((x) => x.activity_id === r.activity_id && x.registration_id === r.registration_id))
