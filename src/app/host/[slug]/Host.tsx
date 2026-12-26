@@ -103,6 +103,16 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   const [offer, setOffer] = useState({ open: false, v: 0 });
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [count, setCount] = useState(0);
+  const clearedKey = "bais-count-cleared-" + w.slug;
+  const [includePractice, setIncludePractice] = useState(() => {
+    if (w.slug !== "lansidai") return false;
+    try { return localStorage.getItem(clearedKey) !== "1"; }
+    catch { return false; }
+  });
+  function clearPracticeCount() {
+    setIncludePractice(false);
+    try { localStorage.setItem(clearedKey, "1"); } catch {}
+  }
   const [mediaErr, setMediaErr] = useState("");
   const [kicked, setKicked] = useState(false);
   const floaters = useFloaters();
@@ -466,9 +476,15 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
             )}
           </p>
           <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums"
-            title={w.slug === "lansidai" ? `在线学员 ${count} · 虚拟同学 ${BOT_NAMES.length}` : "在线学员"}>
-            👀 {w.slug === "lansidai" ? classroomSize(count) : count}
+            title={includePractice ? `在线学员 ${count} · 虚拟同学 ${BOT_NAMES.length}` : "在线学员"}>
+            👀 {includePractice ? classroomSize(count) : count}
           </span>
+          {includePractice && (
+            <button type="button" onClick={clearPracticeCount}
+              className="shrink-0 rounded-lg bg-white/15 px-2.5 py-2 text-xs font-semibold hover:bg-white/25">
+              清除假人数
+            </button>
+          )}
         </div>
         <nav className="-mx-3 flex gap-1 overflow-x-auto whitespace-nowrap px-3 text-sm font-semibold [scrollbar-width:none] lg:mx-0 lg:px-0">
           {(
