@@ -198,7 +198,6 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   const [state, setState] = useState<LiveState>({ kind: "idle", v: 0 });
   const [slide, setSlide] = useState<SlideState>(NO_SLIDE);
   const [offset, setOffset] = useState(0);
-  const [count, setCount] = useState(0);
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [tab, setTab] = useState<"act" | "chat">("chat");
   const [full, setFull] = useState(false);
@@ -281,21 +280,15 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
 
   useEffect(() => {
     fetchState();
-    const upd = () => setCount(room.numParticipants);
-    upd();
-    const t = setInterval(upd, 3000);
     // 保险：每 15 秒跟服务器核对一次；手机从背景回来也马上核对
     const poll = setInterval(fetchState, 15000);
     const vis = () => document.visibilityState === "visible" && fetchState();
     document.addEventListener("visibilitychange", vis);
     room.on(RoomEvent.Reconnected, fetchState);
-    room.on(RoomEvent.ParticipantConnected, upd).on(RoomEvent.ParticipantDisconnected, upd);
     return () => {
-      clearInterval(t);
       clearInterval(poll);
       document.removeEventListener("visibilitychange", vis);
       room.off(RoomEvent.Reconnected, fetchState);
-      room.off(RoomEvent.ParticipantConnected, upd).off(RoomEvent.ParticipantDisconnected, upd);
     };
   }, [room, fetchState]);
 
@@ -514,7 +507,6 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
               🎓 报名<span className="hidden min-[480px]:inline">正式课程</span>
             </button>
           )}
-          <span className="shrink-0 rounded-full bg-black/40 px-2.5 py-1 text-xs tabular-nums">👀 {Math.max(count, 1)}</span>
           <span className="shrink-0 rounded-full bg-gold/90 px-2.5 py-1 text-xs font-bold text-ink tabular-nums">⭐ {total}</span>
           <button
             onClick={() => setDanmakuOn((x) => !x)}
@@ -578,7 +570,6 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
         <span className="flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-xs font-bold">
           <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" /> LIVE
         </span>
-        <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {Math.max(count, 1)}</span>
         <span className="rounded-full bg-gold px-2.5 py-1 text-xs font-bold text-ink tabular-nums">⭐ {total}</span>
       </header>
 
