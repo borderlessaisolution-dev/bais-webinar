@@ -11,7 +11,7 @@ import {
 } from "@livekit/components-react";
 import { ConnectionState, RoomEvent } from "livekit-client";
 import { scheduleStatus, slideUrl, type Content, type WebinarConfig } from "@/lib/config";
-import { BOT_NAMES, slideMessage, isQuestion, roundKey } from "@/lib/qa";
+import { BOT_NAMES, isQuestion, roundKey } from "@/lib/qa";
 import { NO_SLIDE, type ChatMsg, type LiveState, type SlideState } from "@/lib/types";
 import { api, dec, dmy, enc, loadPass, money, savePass, timeRange, useNowMs } from "@/lib/client";
 import {
@@ -321,15 +321,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   const chat = useDataChannel("chat", (m) => {
     try {
       const p = JSON.parse(dec.decode(m.payload));
-      if (!m.from && p.bot) {
-        const msg = slideMessage(p);
-        if (msg && msg.id !== lastBotId.current && stateRef.current.kind === "idle" &&
-            slideRef.current.v === p.slideVersion) {
-          lastBotId.current = msg.id;
-          pushMsg(msg);
-        }
-        return;
-      }
+      if (!m.from && p.bot) return;
       if (p.bot && m.from?.identity === "host") {
         const current = stateRef.current;
         if (!isQuestion(current) || p.round !== roundKey(current) ||
@@ -439,7 +431,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
     <p role="status" className="mb-3 rounded-xl bg-lavender/50 p-3 text-sm text-slate-800">
       <b className="mr-1.5 text-brand">{demo.name}</b>
       {demo.text}
-      <span className="mt-1 block text-xs text-slate-500">紫色名字是虚拟同学，欢迎说说你的想法。</span>
+      <span className="mt-1 block text-xs text-slate-500">紫色名字是虚拟同学。</span>
     </p>
   );
   const panelProps = { timedOpen: w.slug === "lansidai", state, offset, answers, onAnswer: answer, meId: me.id, total };
@@ -580,7 +572,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
             <FloaterLayer items={floaters.items} />
             <button
               onClick={enterFull}
-              className="absolute bottom-2 left-2 z-10 flex items-center gap-1 rounded-full bg-black/60 px-3 py-1.5 text-xs font-bold text-white backdrop-blur hover:bg-black/80"
+              className="stage-expand absolute bottom-2 left-2 z-10 flex items-center gap-1 rounded-full bg-black/60 px-3 py-1.5 text-xs font-bold text-white backdrop-blur hover:bg-black/80"
             >
               ⛶ 全屏
             </button>
@@ -617,7 +609,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
         )}
         {!hasAct && (
           <p className="hidden p-6 text-center text-sm text-slate-400 md:block">
-            老师出题时，题目会出现在右边 ⚡ · 按左下角「⛶ 全屏」可以看大画面 + 弹幕
+            老师出题时，题目会出现在右边 ⚡ · 按「⛶ 全屏」可以看大画面 + 弹幕
           </p>
         )}
 

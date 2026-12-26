@@ -94,3 +94,52 @@ body {
 .chat-in {
   animation: chatIn 0.25s ease-out;
 }
+
+/* Keep camera and presentation in separate cells, including screen sharing. */
+.stage-split {
+  --speaker-width: clamp(84px, 17%, 240px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--speaker-width);
+  grid-template-rows: minmax(0, 1fr);
+}
+.stage-split > :is(img, video) {
+  min-height: 0;
+  min-width: 0;
+  object-fit: contain;
+}
+.stage-camera {
+  align-self: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 100%;
+  overflow: hidden;
+}
+.stage-split > .stage-expand {
+  left: auto;
+  right: calc(var(--speaker-width) / 2);
+  translate: 50% 0;
+  white-space: nowrap;
+}
+
+/* Preserve full slide width on phones. Compact and fullscreen stages have fixed bounds. */
+@media (width < 48rem) and (orientation: portrait) {
+  .stage-split.stage-regular {
+    aspect-ratio: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 54px;
+  }
+  .stage-regular > :is(img, video) {
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+  .stage-regular > .stage-camera {
+    width: 96px;
+    height: 54px;
+    justify-self: end;
+  }
+  .stage-regular > .stage-expand {
+    left: 8px;
+    right: auto;
+    translate: none;
+  }
+}

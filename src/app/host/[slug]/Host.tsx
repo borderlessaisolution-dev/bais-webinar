@@ -8,7 +8,7 @@ import {
   useLocalParticipant,
   useRoomContext,
 } from "@livekit/components-react";
-import { BOT_NAMES, classroomSize, slideMessage, QuietRound, botMessage, isQuestion, roundKey } from "@/lib/qa";
+import { BOT_NAMES, classroomSize, QuietRound, botMessage, isQuestion, roundKey } from "@/lib/qa";
 import { ConnectionState, DisconnectReason, RoomEvent } from "livekit-client";
 import { currentDayKey, scheduleStatus, slideUrl, type Content, type Deck, type WebinarConfig } from "@/lib/config";
 import { NO_SLIDE, type Activity, type ChatMsg, type LiveState, type Order, type SessionAvail, type SlideState } from "@/lib/types";
@@ -349,11 +349,7 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   const chat = useDataChannel("chat", (m) => {
     try {
       const p = JSON.parse(dec.decode(m.payload));
-      if (!m.from && p.bot) {
-        const msg = slideMessage(p);
-        if (msg && stateRef.current.kind === "idle" && slideRef.current.v === p.slideVersion) pushMsg(msg);
-        return;
-      }
+      if (!m.from && p.bot) return;
       quiet.current.observe(m.from?.identity, p.text, p.round);
       pushMsg({ id: p.id, text: String(p.text).slice(0, 200), name: m.from?.name || "学员", ts: Date.now() });
     } catch {}
@@ -833,7 +829,7 @@ function QuestionDesk({
         )}
         {full && answerBox(full)}
         {timedOpen && state.kind !== "poll" && (
-          <p className="mt-2 text-xs text-slate-500">前 10 秒没人回应，虚拟同学会接话或提问一次。抢答时不报答案，也不计分。</p>
+          <p className="mt-2 text-xs text-slate-500">出题后 10 秒没人回答，虚拟同学才会示范作答一次，不计分。</p>
         )}
         <div className="mt-3 grid gap-2">
           <button onClick={() => act(state.kind === "poll" ? "close" : "reveal")} className={`${B} bg-emerald-600 text-white`}>
@@ -1145,7 +1141,7 @@ function Bank({
           <textarea
             value={f.explanation}
             onChange={(e) => setF({ ...f, explanation: e.target.value })}
-            placeholder={f.type === "open" && w.slug === "lansidai" ? "参考答案 / 讲解（公布后才显示，带聊时不会照读）" : "讲解（公布答案时显示，可不填）"}
+            placeholder={f.type === "open" && w.slug === "lansidai" ? "参考答案（无人作答时，虚拟同学会用第一句回答）" : "讲解（公布答案时显示，可不填）"}
             rows={3}
             className={inp}
           />

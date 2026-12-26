@@ -11,13 +11,6 @@ export const BOT_NAMES = [
   "陈慧婷", "Jia Min Sim", "彭雪莉", "Kelly Khoo", "苏佩仪",
 ] as const;
 
-// Only accept these packets on the room service channel (no participant sender).
-export function slideMessage(p: ChatMsg & { slideVersion?: number; line?: string }): ChatMsg | null {
-  if (!p.bot || !p.slideVersion || p.id !== "slide:" + p.slideVersion ||
-      typeof p.line !== "string" || !BOT_NAMES.some(n => n === p.name)) return null;
-  return { id: p.id, name: p.name, bot: true, text: p.line.slice(0, 200), ts: Date.now() };
-}
-
 export function classroomSize(learners: number) {
   return Math.max(learners, 0) + BOT_NAMES.length;
 }
@@ -49,7 +42,7 @@ export class QuietRound {
   }
   stop() { this.watching = ""; }
 
-  // Allow a brief margin for the last learner packet. Recheck after awaiting the server.
+  // Recheck after awaiting the server in case a learner just replied.
   schedule(
     allowed: () => boolean,
     request: () => Promise<string | null>,
@@ -64,7 +57,7 @@ export class QuietRound {
         this.stop();
         await publish(text);
       } catch (e) { console.error("助教未发送", e); }
-    }, WAIT_MS + 250);
+    }, WAIT_MS);
     return () => { cancelled = true; clearTimeout(timer); };
   }
   observe(identity: string | undefined, text: unknown, key?: string) {

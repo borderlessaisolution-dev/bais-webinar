@@ -61,7 +61,7 @@ test("30 distinct named assistants, wrap after the last speaker", () => {
   assert.equal(botMessage("q", 30, "A", now).name, BOT_NAMES[0]);
   assert.equal(botMessage("q", 0, "A", now).bot, true);
 });
-test("all ten 30s rounds: three distinct cues per quiz and no automated polling", async () => {
+test("all ten 30s rounds: one direct answer per quiz and no automated polling", async () => {
   assert.equal(activities.length, 10);
   assert.ok(sampleActivities(slug).every(a => a.duration_sec === 30));
   for (const a of activities) {
@@ -73,44 +73,30 @@ test("all ten 30s rounds: three distinct cues per quiz and no automated polling"
       assert.deepEqual((await command("close")).state.counts, a.options.map(() => 0));
       continue;
     }
-    const variants = new Set([0, 1, 2].map(i =>
-      discussionLine({ ...st, startedAt: st.startedAt + i }, a)));
-    assert.equal(variants.size, 3);
-    for (const line of variants) {
-      assert.ok(line && line.length <= 60 && line.includes("？"));
-      assert.doesNotMatch(line, /参考答案|讲解：|我选「|机器人|正确答案/);
-      assert.ok(!line.includes(a.explanation.split("：").at(-1)));
-      if (a.type === "quiz") {
-        const choice = a.options[a.correct_index];
-        assert.ok(!line.includes("我选" + choice));
-        if (choice.length > 1) assert.ok(!line.includes(choice));
-      }
-    }
+    now += 10000;
+    const reply = await ask(st);
+    assert.equal(reply, "我选「" + a.options[a.correct_index] + "」。");
+    assert.doesNotMatch(reply, /[?？]/);
+    assert.equal(await ask(st), null);
     assert.equal(st.explanation ?? null, null);
     assert.equal(st.activity.correct_index, undefined);
   }
 });
-test("old open rounds keep conversational replies while new quizzes avoid giving away the answer", async () => {
-  const a = activities.find(q => q.sort === 203);
-  const legacy = { ...a, type: "open", correct_index: null, options: [] };
-  const quizRound = await start(a);
-  const oldRound = { ...quizRound, kind: "open", activity: { ...quizRound.activity, type: "open", options: [] } };
-  const cues = (st, act) => [0, 1, 2].map(i => discussionLine({ ...st, startedAt: st.startedAt + i }, act));
-  assert.ok(cues(oldRound, legacy).some(x => x.includes("盆底肌")));
-  assert.ok(cues(quizRound, a).every(x => !x.includes("盆底肌")));
+test("open rounds use only the first answer sentence and never prompt the class", async () => {
+  const st = await start(open);
+  assert.equal(discussionLine(st, open), "这是测试用的参考答案。");
+  assert.equal(discussionLine(st, { ...open, explanation: "答案：会。你们觉得呢？" }), "会。");
+  assert.equal(discussionLine(st, { ...open, explanation: "你们觉得呢？" }), null);
+  assert.equal(discussionLine(st, { ...open, explanation: "" }), null);
 });
-test("edited quizzes do not quote choices or use the old cue", async () => {
+test("edited quizzes use the current answer only when the options match", async () => {
   const custom = await s.upsertActivity({ ...quiz, id: "custom", question: "新题目",
-    options: ["选项甲", "选项乙"], explanation: "未公开的讲解" });
+    options: ["选项甲", "选项乙"], correct_index: 0 });
   const st = await start(custom);
   assert.equal(discussionLine(st, { ...custom, options: ["a", "b"] }), null);
   assert.equal(discussionLine(st, { ...custom, correct_index: null }), null);
-  for (let i = 0; i < 3; i++) {
-    const turn = { ...st, startedAt: st.startedAt + i };
-    const cue = discussionLine(turn, custom);
-    assert.doesNotMatch(cue, /选项甲|选项乙|未公开/);
-    assert.equal(cue, discussionLine(turn, { ...custom, correct_index: 1 }));
-  }
+  assert.equal(discussionLine(st, custom), "我选「选项甲」。");
+  assert.equal(discussionLine(st, { ...custom, correct_index: 1 }), "我选「选项乙」。");
 });
 
 test("at 9.999s no bot, at 10s just one winner across 30 concurrent calls", async () => {
@@ -157,13 +143,13 @@ test("wrong quiz answers count as human participation", async () => {
   now += 251;
   assert.equal(await ask(st), null);
 });
-test("a bot does not score, block a later learner, or reveal the quiz early", async () => {
+test("a bot does not score, block a later learner, or end the quiz early", async () => {
   await command("reset");
   const st = await start(quiz);
   now += 10500;
   const cue = await ask(st);
   assert.equal(cue, discussionLine(st, quiz));
-  assert.ok(cue.includes("？"));
+  assert.ok(cue.includes(quiz.options[quiz.correct_index]));
   assert.equal((await command("refresh")).answered, 0);
   assert.deepEqual(await s.leaderboard(slug), []);
   assert.equal((await s.getState(slug)).correctIndex, null);
@@ -194,10 +180,6 @@ test("timeouts, early reveal, replacing a question and disconnects cannot trigge
 });
 test("safe fallback on edits, no poll automation or unauthenticated claim", async () => {
   const st = await start();
-  const generic = discussionLine(st, { ...open, explanation: "" });
-  assert.ok(generic.includes("？"));
-  assert.equal(generic, discussionLine(st, open));
-  assert.equal(discussionLine(st, { ...open, explanation: "未公开的讲解" }), generic);
   assert.equal(discussionLine(st, { ...open, webinar_slug: "other" }), null);
   assert.equal(discussionLine(st, null), null);
   assert.equal(discussionLine({ ...st, phase: "reveal" }, open), null);
@@ -212,7 +194,7 @@ test("safe fallback on edits, no poll automation or unauthenticated claim", asyn
   assert.equal(await ask(p), null);
 });
 
-test("timer runs once after 10 seconds, with one cue even on a silent 30s round", async t => {
+test("timer runs once after 10 seconds, with one answer even on a silent 30s round", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const st = await start();
   const q = new QuietRound();
@@ -227,12 +209,12 @@ test("timer runs once after 10 seconds, with one cue even on a silent 30s round"
   now += 9999;
   t.mock.timers.tick(9999);
   assert.equal(requests, 0);
-  now += 251;
-  t.mock.timers.tick(251);
+  now++;
+  t.mock.timers.tick(1);
   await new Promise(done => setImmediate(done));
   assert.deepEqual(messages, [discussionLine(st, open)]);
-  now += 19750;
-  t.mock.timers.tick(19750);
+  now += 20000;
+  t.mock.timers.tick(20000);
   assert.equal(requests, 1);
   cancel();
 });

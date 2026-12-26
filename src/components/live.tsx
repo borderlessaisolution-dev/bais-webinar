@@ -37,7 +37,7 @@ export function Stage({
 }: {
   waitingText?: string;
   compact?: boolean;
-  /** 投影片图片网址；有的话投影片当主画面，老师镜头缩小在右下角 */
+  /** 投影片图片网址；有的话投影片当主画面，老师镜头独立显示在课件外 */
   slide?: string | null;
   /** 全屏：填满外框 */
   fill?: boolean;
@@ -54,7 +54,8 @@ export function Stage({
   const screen = tracks.find((t) => t.source === Track.Source.ScreenShare);
   const cam = tracks.find((t) => t.source === Track.Source.Camera);
   const main = slide ? null : screen ?? cam;
-  const pip = slide ? cam : screen && cam ? cam : null;
+  const speaker = slide || screen ? cam : null;
+  const layout = speaker ? (fill || compact ? "stage-split" : "stage-split stage-regular") : "";
 
   const box = fill
     ? "h-full w-full"
@@ -63,7 +64,7 @@ export function Stage({
     : "aspect-video";
 
   return (
-    <div className={`relative w-full overflow-hidden bg-black transition-all ${box}`}>
+    <div className={`relative w-full overflow-hidden bg-black ${box} ${layout}`}>
       {slide ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={slide} alt="" draggable={false} className="h-full w-full select-none object-contain" />
@@ -77,13 +78,9 @@ export function Stage({
           </div>
         </div>
       )}
-      {pip && (
-        <div
-          className={`absolute bottom-2 right-2 overflow-hidden rounded-lg shadow-lg ring-2 ring-white/50 ${
-            fill ? "w-[22%] min-w-[120px] max-w-[300px]" : "w-[26%] min-w-[84px]"
-          }`}
-        >
-          <VideoTrack trackRef={pip} className="aspect-video w-full object-cover" />
+      {speaker && (
+        <div className="stage-camera">
+          <VideoTrack trackRef={speaker} className="h-full w-full object-contain" />
         </div>
       )}
       {children}
@@ -263,7 +260,7 @@ export function ChatList({ msgs, compact }: { msgs: ChatMsg[]; compact?: boolean
     <div ref={box} className={`overflow-y-auto px-3 ${compact ? "py-1" : "py-2"} space-y-1.5`}>
       {msgs.some(m => m.bot) && (
         <p className="sticky top-0 bg-white py-1 text-xs text-slate-500">
-          <span className="font-semibold text-brand">紫色名字</span>是虚拟同学，负责带大家讨论。
+          <span className="font-semibold text-brand">紫色名字</span>是虚拟同学。
         </p>
       )}
       {msgs.length === 0 && <p className="py-6 text-center text-sm text-slate-400">还没有留言，打个招呼吧 👋</p>}

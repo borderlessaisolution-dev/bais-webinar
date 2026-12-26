@@ -25,7 +25,6 @@ export interface Store {
   getSlide(slug: string): Promise<SlideState>;
   setSlide(slug: string, s: SlideState): Promise<void>;
 
-  claimSlidePrompt(slug: string, slide: SlideState, next: SlideState): Promise<boolean>;
   claimAssistant(slug: string, current: LiveState): Promise<boolean>;
   answeredSince(slug: string, activityId: string, start: number): Promise<boolean>;
   addResponse(r: {
@@ -177,13 +176,6 @@ class SupabaseStore implements Store {
       if (r.error) throw r.error;
     }
   }
-  async claimSlidePrompt(slug: string, slide: SlideState, next: SlideState) {
-    const { data, error } = await this.db.from("live_state")
-      .update({ slide: next }).eq("webinar_slug", slug).eq("state->>kind", "idle")
-      .eq("slide", JSON.stringify(slide)).select("webinar_slug");
-    if (error) throw error;
-    return data?.length === 1;
-  }
   async answeredSince(slug: string, id: string, start: number) {
     const { data, error } = await this.db.from("responses").select("id")
       .eq("webinar_slug", slug).eq("activity_id", id)
@@ -321,11 +313,6 @@ class MemoryStore implements Store {
   }
   async setSlide(slug: string, s: SlideState) {
     (this.m.slides ??= {})[slug] = s;
-  }
-  async claimSlidePrompt(slug: string, slide: SlideState, next: SlideState) {
-    if (this.m.states[slug]?.kind !== "idle" || this.m.slides?.[slug] !== slide) return false;
-    this.m.slides[slug] = next;
-    return true;
   }
   async answeredSince(slug: string, id: string, start: number) {
     return this.m.resp.some(r => r.webinar_slug === slug && r.activity_id === id && r.created_at >= start);
