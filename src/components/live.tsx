@@ -136,7 +136,7 @@ export function DanmakuLayer({ items, lanes = 7 }: { items: Bullet[]; lanes?: nu
           }`}
           style={{ top: `${(b.lane / lanes) * 100}%` }}
         >
-          {b.host ? "👩‍🏫 " : b.bot ? "🤖 机器人：" : ""}
+          {b.host ? "👩‍🏫 " : b.bot ? "虚拟同学 · " : ""}
           {b.text}
         </span>
       ))}
@@ -149,6 +149,9 @@ export function OverlayChat({ msgs, max = 6 }: { msgs: ChatMsg[]; max?: number }
   const list = msgs.slice(-max);
   return (
     <div className="pointer-events-none flex flex-col items-start gap-1">
+      {list.some(m => m.bot) && (
+        <span className="rounded-lg bg-black/70 px-2 py-1 text-xs text-purple-200">紫色名字是虚拟同学</span>
+      )}
       {list.map((m, i) => (
         <div
           key={m.id}
@@ -157,8 +160,8 @@ export function OverlayChat({ msgs, max = 6 }: { msgs: ChatMsg[]; max?: number }
           }`}
           style={{ opacity: 0.55 + (0.45 * (i + 1)) / list.length }}
         >
-          <span className="mr-1.5 font-bold text-white/80">
-            {m.mine ? "我" : m.bot ? `🤖 机器人 · ${m.name}` : m.host ? `👩‍🏫 ${m.name}` : m.name}
+          <span className={m.bot ? "mr-1.5 font-bold text-purple-200" : "mr-1.5 font-bold text-white/80"}>
+            {m.mine ? "我" : m.host ? `👩‍🏫 ${m.name}` : m.name}
           </span>
           {m.text}
         </div>
@@ -258,12 +261,17 @@ export function ChatList({ msgs, compact }: { msgs: ChatMsg[]; compact?: boolean
   }, [msgs]);
   return (
     <div ref={box} className={`overflow-y-auto px-3 ${compact ? "py-1" : "py-2"} space-y-1.5`}>
+      {msgs.some(m => m.bot) && (
+        <p className="sticky top-0 bg-white py-1 text-xs text-slate-500">
+          <span className="font-semibold text-brand">紫色名字</span>是虚拟同学，负责带大家讨论。
+        </p>
+      )}
       {msgs.length === 0 && <p className="py-6 text-center text-sm text-slate-400">还没有留言，打个招呼吧 👋</p>}
       {msgs.map((m) => (
         <div key={m.id} className="text-[14px] leading-snug">
           <span className={`mr-1.5 font-semibold ${m.bot ? "text-brand" : m.host ? "text-amber-600" : "text-slate-500"}`}>
-            {m.bot ? "🤖 机器人 · " : m.host ? "👩‍🏫 " : ""}
-            {m.name}
+            {m.host ? "👩‍🏫 " : ""}{m.name}
+            {m.bot && <span className="sr-only">（虚拟同学）</span>}
           </span>
           <span className={m.host ? "font-medium text-slate-900" : "text-slate-800"}>{m.text}</span>
         </div>

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { bad, isHost, pushToRoom, toPublic } from "@/lib/server";
 import { store } from "@/lib/store";
-import { eligible, example, QA_SECONDS } from "@/lib/qa";
+import { eligible, QA_SECONDS } from "@/lib/qa";
+import { discussionLine } from "@/lib/discussion";
 import type { LiveState } from "@/lib/types";
 
 /**
@@ -21,7 +22,7 @@ export async function POST(req: Request) {
     if (slug !== "lansidai" || !eligible(cur, b.key, Date.now())) return skip();
     const act = await s.getActivity(cur.activity.id);
     if (!act || act.webinar_slug !== slug) return skip();
-    const text = example(cur, act);
+    const text = discussionLine(cur, act);
     if (!text || !eligible(cur, b.key, Date.now())) return skip();
     if (cur.kind === "quiz" && await s.answeredSince(slug, act.id, cur.startedAt)) return skip();
     if (!await s.claimAssistant(slug, cur)) return skip();

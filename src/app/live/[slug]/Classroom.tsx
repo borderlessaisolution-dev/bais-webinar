@@ -322,7 +322,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
 
   const pushMsg = (m: ChatMsg) => {
     setMsgs((c) => [...c.slice(-120), m]);
-    if (fullRef.current) danmaku.add(m.text, { host: m.host, mine: m.mine, bot: m.bot });
+    if (fullRef.current) danmaku.add(m.bot ? m.name + " · " + m.text : m.text, { host: m.host, mine: m.mine, bot: m.bot });
   };
   const lastBotId = useRef("");
   const chat = useDataChannel("chat", (m) => {
@@ -435,8 +435,9 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   const demo = isQuestion(state) ? msgs.find((m) => m.bot && m.id === "qa:" + roundKey(state)) : null;
   const demoEl = demo && (
     <p role="status" className="mb-3 rounded-xl bg-lavender/50 p-3 text-sm text-slate-800">
-      <b className="text-brand">🤖 机器人 · {demo.name} </b>
+      <b className="mr-1.5 text-brand">{demo.name}</b>
       {demo.text}
+      <span className="mt-1 block text-xs text-slate-500">紫色名字是虚拟同学，欢迎说说你的想法。</span>
     </p>
   );
   const panelProps = { timedOpen: w.slug === "lansidai", state, offset, answers, onAnswer: answer, meId: me.id, total };

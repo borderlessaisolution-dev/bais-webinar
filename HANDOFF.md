@@ -80,7 +80,7 @@ docs/whatsapp-community-templates.md  WhatsApp 群公告模板（两晚）
 - 题库（lansidai）：10 题，**每题 30 秒**
   - DAY 1：Q1 讨论题 / Q2 抢答（会·不会，答案「会」）/ Q3 抢答 5 选 1（答案「以上都有可能」）/ Q4 抢答（对·不对，答案「不对」）/ Q5 讨论题
   - DAY 2：Q1–Q5 讨论题（都附答案）
-- lansidai 的题目 30 秒一轮（时间到自动公布）；前 10 秒没人回答时，聊天区会出现一则标明「🤖 机器人」的示范作答，不计分（`src/lib/qa.ts`，测试 `tests/qa.test.mjs`）
+- lansidai 的抢答和讨论题每轮 30 秒。前 10 秒无人回应，虚拟同学会接话或提问一次，不计分。投票不触发。见 `src/lib/qa.ts`、`src/lib/discussion.ts` 和 `tests/qa.test.mjs`。
 - 老师控制台快捷键（也适用翻页笔）：→ / PageDown 下一张、← / PageUp 上一张、Q 出下一题、A 公布答案、Esc 收起题目
 - 讨论题（type `open`）：学员在聊天室打答案，老师按「公布参考答案」显示讲解；抢答（`quiz`）时间到自动公布，显示对错 + 讲解
 - webinar_content：目前没有覆盖，报名页用 config 预设（「课后复习资源」卡片已拿掉）

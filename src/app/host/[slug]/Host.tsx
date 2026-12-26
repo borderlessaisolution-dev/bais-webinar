@@ -809,7 +809,7 @@ function QuestionDesk({
         )}
         {full && answerBox(full)}
         {timedOpen && state.kind !== "poll" && (
-          <p className="mt-2 text-xs text-slate-500">前 10 秒无人回答时，一位机器人会在聊天区示范作答，不计分。</p>
+          <p className="mt-2 text-xs text-slate-500">前 10 秒没人回应，虚拟同学会接话或提问一次。抢答时不报答案，也不计分。</p>
         )}
         <div className="mt-3 grid gap-2">
           <button onClick={() => act(state.kind === "poll" ? "close" : "reveal")} className={`${B} bg-emerald-600 text-white`}>
@@ -1121,7 +1121,7 @@ function Bank({
           <textarea
             value={f.explanation}
             onChange={(e) => setF({ ...f, explanation: e.target.value })}
-            placeholder={f.type === "open" && w.slug === "lansidai" ? "参考答案 / 讲解（无人回答时，机器人会示范第一句）" : "讲解（公布答案时显示，可不填）"}
+            placeholder={f.type === "open" && w.slug === "lansidai" ? "参考答案 / 讲解（公布后才显示，带聊时不会照读）" : "讲解（公布答案时显示，可不填）"}
             rows={3}
             className={inp}
           />
