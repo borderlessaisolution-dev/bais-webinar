@@ -8,7 +8,8 @@ import {
   useLocalParticipant,
   useRoomContext,
 } from "@livekit/components-react";
-import { BOT_NAMES, classroomSize, QuietRound, botMessage, isQuestion, roundKey } from "@/lib/qa";
+import { OnlineViewers, useOnlineStudents } from "./OnlineViewers";
+import { BOT_NAMES, QuietRound, botMessage, isQuestion, roundKey } from "@/lib/qa";
 import { ConnectionState, DisconnectReason, RoomEvent } from "livekit-client";
 import { currentDayKey, scheduleStatus, slideUrl, type Content, type Deck, type WebinarConfig } from "@/lib/config";
 import { NO_SLIDE, type Activity, type ChatMsg, type LiveState, type Order, type SessionAvail, type SlideState } from "@/lib/types";
@@ -102,7 +103,9 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   const [tab, setTab] = useState<"live" | "bank" | "sales" | "regs" | "content">("live");
   const [offer, setOffer] = useState({ open: false, v: 0 });
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
-  const [count, setCount] = useState(0);
+  const connected = connState === ConnectionState.Connected;
+  const students = useOnlineStudents(room, connected);
+  const count = students.length;
   const clearedKey = "bais-count-cleared-" + w.slug;
   const [includePractice, setIncludePractice] = useState(() => {
     if (w.slug !== "lansidai") return false;
@@ -290,17 +293,11 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
         }
       })
       .catch(() => {});
-    const upd = () => setCount(Math.max(0, room.numParticipants - 1));
-    upd();
-    const t = setInterval(upd, 3000);
     const onDisc = (reason?: DisconnectReason) => {
       if (reason === DisconnectReason.DUPLICATE_IDENTITY) setKicked(true);
     };
-    room.on(RoomEvent.ParticipantConnected, upd).on(RoomEvent.ParticipantDisconnected, upd).on(RoomEvent.Disconnected, onDisc);
-    return () => {
-      clearInterval(t);
-      room.off(RoomEvent.ParticipantConnected, upd).off(RoomEvent.ParticipantDisconnected, upd).off(RoomEvent.Disconnected, onDisc);
-    };
+    room.on(RoomEvent.Disconnected, onDisc);
+    return () => { room.off(RoomEvent.Disconnected, onDisc); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -471,10 +468,7 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
               <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-bold">● 直播时间</span>
             )}
           </p>
-          <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums"
-            title={includePractice ? `在线学员 ${count} · 虚拟同学 ${BOT_NAMES.length}` : "在线学员"}>
-            👀 {includePractice ? classroomSize(count) : count}
-          </span>
+          <OnlineViewers students={students} connected={connected} includePractice={includePractice} />
           {includePractice && (
             <button type="button" onClick={clearPracticeCount}
               className="shrink-0 rounded-lg bg-white/15 px-2.5 py-2 text-xs font-semibold hover:bg-white/25">
