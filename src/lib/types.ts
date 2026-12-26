@@ -82,7 +82,10 @@ export type Registration = {
 export type ChatMsg = { id: string; name: string; text: string; ts: number; host?: boolean; bot?: boolean; mine?: boolean };
 
 /** 投影片同步：deck = null 表示只放镜头 */
-export type SlideState = { deck: string | null; index: number; v: number };
+export type SlideState = {
+  deck: string | null; index: number; v: number;
+  prompts?: { at: number; pages: string[] };
+};
 export const NO_SLIDE: SlideState = { deck: null, index: 0, v: 0 };
 
 export type CourseSession = {

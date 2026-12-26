@@ -1,8 +1,12 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getWebinar } from "@/lib/config";
 import { bad, isHost, pushToRoom } from "@/lib/server";
 import { store } from "@/lib/store";
 import type { SlideState } from "@/lib/types";
+
+import { slidePrompt, runSlidePrompt } from "@/lib/slide-prompts";
+
+export const maxDuration = 60;
 
 /** 老师换投影片：存起来（迟到的学员也同步）+ 服务器推给全部学员 */
 export async function POST(req: Request) {
@@ -18,8 +22,18 @@ export async function POST(req: Request) {
 
   const s = store();
   const cur = await s.getSlide(w.slug);
-  if (cur.v > v) return NextResponse.json({ slide: cur }); // 比较旧的请求，不理
+  if (cur.v >= v) return NextResponse.json({ slide: cur }); // 比较旧的请求，不理
+  if (cur.prompts && Date.now() - cur.prompts.at < 2 * 3600_000) slide.prompts = cur.prompts;
   await s.setSlide(w.slug, slide);
   await pushToRoom(w.slug, "slide", slide);
+  if (w.slug === "lansidai" && slidePrompt(slide)) {
+    after(async () => {
+      try {
+        await runSlidePrompt(s, slide, pushToRoom);
+      } catch (e) {
+        console.error("Slide discussion unavailable", e);
+      }
+    });
+  }
   return NextResponse.json({ slide });
 }

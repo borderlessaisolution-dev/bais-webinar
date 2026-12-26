@@ -11,7 +11,7 @@ import {
 } from "@livekit/components-react";
 import { ConnectionState, RoomEvent } from "livekit-client";
 import { scheduleStatus, slideUrl, type Content, type WebinarConfig } from "@/lib/config";
-import { BOT_NAMES, isQuestion, roundKey } from "@/lib/qa";
+import { BOT_NAMES, slideMessage, isQuestion, roundKey } from "@/lib/qa";
 import { NO_SLIDE, type ChatMsg, type LiveState, type SlideState } from "@/lib/types";
 import { api, dec, dmy, enc, loadPass, money, savePass, timeRange, useNowMs } from "@/lib/client";
 import {
@@ -328,6 +328,15 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   const chat = useDataChannel("chat", (m) => {
     try {
       const p = JSON.parse(dec.decode(m.payload));
+      if (!m.from && p.bot) {
+        const msg = slideMessage(p);
+        if (msg && msg.id !== lastBotId.current && stateRef.current.kind === "idle" &&
+            slideRef.current.v === p.slideVersion) {
+          lastBotId.current = msg.id;
+          pushMsg(msg);
+        }
+        return;
+      }
       if (p.bot && m.from?.identity === "host") {
         const current = stateRef.current;
         if (!isQuestion(current) || p.round !== roundKey(current) ||

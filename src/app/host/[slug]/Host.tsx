@@ -8,7 +8,7 @@ import {
   useLocalParticipant,
   useRoomContext,
 } from "@livekit/components-react";
-import { BOT_NAMES, QuietRound, botMessage, isQuestion, roundKey } from "@/lib/qa";
+import { BOT_NAMES, classroomSize, slideMessage, QuietRound, botMessage, isQuestion, roundKey } from "@/lib/qa";
 import { ConnectionState, DisconnectReason, RoomEvent } from "livekit-client";
 import { currentDayKey, scheduleStatus, slideUrl, type Content, type Deck, type WebinarConfig } from "@/lib/config";
 import { NO_SLIDE, type Activity, type ChatMsg, type LiveState, type Order, type SessionAvail, type SlideState } from "@/lib/types";
@@ -339,6 +339,11 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   const chat = useDataChannel("chat", (m) => {
     try {
       const p = JSON.parse(dec.decode(m.payload));
+      if (!m.from && p.bot) {
+        const msg = slideMessage(p);
+        if (msg && stateRef.current.kind === "idle" && slideRef.current.v === p.slideVersion) pushMsg(msg);
+        return;
+      }
       quiet.current.observe(m.from?.identity, p.text, p.round);
       pushMsg({ id: p.id, text: String(p.text).slice(0, 200), name: m.from?.name || "学员", ts: Date.now() });
     } catch {}
@@ -460,7 +465,10 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
               <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-bold">● 直播时间</span>
             )}
           </p>
-          <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {count} 人在线</span>
+          <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums"
+            title={w.slug === "lansidai" ? `在线学员 ${count} · 虚拟同学 ${BOT_NAMES.length}` : "在线学员"}>
+            👀 {w.slug === "lansidai" ? classroomSize(count) : count}
+          </span>
         </div>
         <nav className="-mx-3 flex gap-1 overflow-x-auto whitespace-nowrap px-3 text-sm font-semibold [scrollbar-width:none] lg:mx-0 lg:px-0">
           {(

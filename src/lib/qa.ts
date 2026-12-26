@@ -11,6 +11,17 @@ export const BOT_NAMES = [
   "陈慧婷", "Jia Min Sim", "彭雪莉", "Kelly Khoo", "苏佩仪",
 ] as const;
 
+// Only accept these packets on the room service channel (no participant sender).
+export function slideMessage(p: ChatMsg & { slideVersion?: number; line?: string }): ChatMsg | null {
+  if (!p.bot || !p.slideVersion || p.id !== "slide:" + p.slideVersion ||
+      typeof p.line !== "string" || !BOT_NAMES.some(n => n === p.name)) return null;
+  return { id: p.id, name: p.name, bot: true, text: p.line.slice(0, 200), ts: Date.now() };
+}
+
+export function classroomSize(learners: number) {
+  return Math.max(learners, 0) + BOT_NAMES.length;
+}
+
 export type Question = Extract<LiveState, { kind: "open" | "quiz" }>;
 export function isQuestion(s: LiveState): s is Question {
   return (s.kind === "open" || s.kind === "quiz") && s.phase === "question";
