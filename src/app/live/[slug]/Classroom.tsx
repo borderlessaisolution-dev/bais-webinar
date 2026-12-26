@@ -11,7 +11,7 @@ import {
 } from "@livekit/components-react";
 import { ConnectionState, RoomEvent } from "livekit-client";
 import { scheduleStatus, slideUrl, type Content, type WebinarConfig } from "@/lib/config";
-import { BOT_NAMES, slideMessage, isQuestion, roundKey } from "@/lib/qa";
+import { BOT_NAMES, classroomSize, slideMessage, isQuestion, roundKey } from "@/lib/qa";
 import { NO_SLIDE, type ChatMsg, type LiveState, type SlideState } from "@/lib/types";
 import { api, dec, dmy, enc, loadPass, money, savePass, timeRange, useNowMs } from "@/lib/client";
 import {
@@ -199,6 +199,13 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
   const [slide, setSlide] = useState<SlideState>(NO_SLIDE);
   const [offset, setOffset] = useState(0);
   const [count, setCount] = useState(0);
+  const [rehearsal, setRehearsal] = useState(false);
+  const ended = useRef(false);
+  useDataChannel("practice-ended", (m) => {
+    if (m.from && m.from.identity !== "host") return;
+    ended.current = true;
+    setRehearsal(false);
+  });
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [tab, setTab] = useState<"act" | "chat">("chat");
   const [full, setFull] = useState(false);
@@ -268,7 +275,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
 
   const fetchState = useCallback(async () => {
     const t0 = Date.now();
-    const r = await api<{ state: LiveState; slide?: SlideState; offer: { open: boolean; v: number }; now: number }>(
+    const r = await api<{ rehearsal?: boolean; state: LiveState; slide?: SlideState; offer: { open: boolean; v: number }; now: number }>(
       `/api/state?slug=${w.slug}`
     ).catch(() => null);
     if (!r) return;
@@ -276,6 +283,8 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
     setOffset(r.now + rtt / 2 - Date.now());
     applyState(r.state);
     if (r.slide) applySlide(r.slide);
+    if (r.rehearsal === false) ended.current = true;
+    setRehearsal(!ended.current && r.rehearsal === true);
     if (r.offer) applyOffer(r.offer);
   }, [w.slug, applyState, applySlide, applyOffer]);
 
@@ -504,7 +513,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
         {/* 上方 */}
         <div className="absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/70 to-transparent px-3 pb-6 pt-[max(env(safe-area-inset-top),8px)]">
           <span className="flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-xs font-bold">
-            <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" /> LIVE
+            <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" /> {rehearsal ? "彩排" : "LIVE"}
           </span>
           <p className="min-w-0 flex-1 truncate text-sm font-semibold">
             <span className="hidden min-[480px]:inline">{dayTitle}</span>
@@ -514,7 +523,7 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
               🎓 报名<span className="hidden min-[480px]:inline">正式课程</span>
             </button>
           )}
-          <span className="shrink-0 rounded-full bg-black/40 px-2.5 py-1 text-xs tabular-nums">👀 {Math.max(count, 1)}</span>
+          <span className="shrink-0 rounded-full bg-black/40 px-2.5 py-1 text-xs tabular-nums">{rehearsal ? "模拟 " + classroomSize(count) : "👀 " + Math.max(count, 1)}</span>
           <span className="shrink-0 rounded-full bg-gold/90 px-2.5 py-1 text-xs font-bold text-ink tabular-nums">⭐ {total}</span>
           <button
             onClick={() => setDanmakuOn((x) => !x)}
@@ -576,9 +585,9 @@ function Room({ w, c, me }: { w: WebinarConfig; c: Content; me: Conn }) {
           <p className="truncate text-sm font-semibold">{dayTitle}</p>
         </div>
         <span className="flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-xs font-bold">
-          <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" /> LIVE
+          <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" /> {rehearsal ? "彩排" : "LIVE"}
         </span>
-        <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">👀 {Math.max(count, 1)}</span>
+        <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">{rehearsal ? "模拟 " + classroomSize(count) : "👀 " + Math.max(count, 1)}</span>
         <span className="rounded-full bg-gold px-2.5 py-1 text-xs font-bold text-ink tabular-nums">⭐ {total}</span>
       </header>
 

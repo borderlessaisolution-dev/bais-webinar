@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { inRehearsal } from "@/lib/rehearsal";
 import { commerce } from "@/lib/commerce";
 import { store } from "@/lib/store";
 
@@ -6,6 +7,6 @@ import { store } from "@/lib/store";
 export async function GET(req: Request) {
   const slug = new URL(req.url).searchParams.get("slug") ?? "";
   const s = store();
-  const [state, slide, offer] = await Promise.all([s.getState(slug), s.getSlide(slug), commerce().getOffer(slug)]);
-  return NextResponse.json({ state, slide, offer, now: Date.now() }, { headers: { "Cache-Control": "no-store" } });
+  const [rehearsal, state, slide, offer] = await Promise.all([inRehearsal(slug).catch(() => false), s.getState(slug), s.getSlide(slug), commerce().getOffer(slug)]);
+  return NextResponse.json({ rehearsal, state, slide, offer, now: Date.now() }, { headers: { "Cache-Control": "no-store" } });
 }

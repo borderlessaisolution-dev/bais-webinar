@@ -103,15 +103,16 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   const [offer, setOffer] = useState({ open: false, v: 0 });
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [count, setCount] = useState(0);
-  const clearedKey = "bais-count-cleared-" + w.slug;
-  const [includePractice, setIncludePractice] = useState(() => {
-    if (w.slug !== "lansidai") return false;
-    try { return localStorage.getItem(clearedKey) !== "1"; }
-    catch { return false; }
-  });
-  function clearPracticeCount() {
-    setIncludePractice(false);
-    try { localStorage.setItem(clearedKey, "1"); } catch {}
+  const [includePractice, setIncludePractice] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  async function clearPracticeCount() {
+    setClearing(true);
+    try {
+      await api("/api/host/rehearsal", { slug: w.slug, clear: true }, hostKey);
+      setIncludePractice(false);
+    } catch {
+      window.alert("清除未成功，请重试。");
+    } finally { setClearing(false); }
   }
   const [mediaErr, setMediaErr] = useState("");
   const [kicked, setKicked] = useState(false);
@@ -280,8 +281,9 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
   useEffect(() => {
     loadActs();
     act("refresh");
-    api<{ offer: { open: boolean; v: number }; slide?: SlideState }>(`/api/state?slug=${w.slug}`)
+    api<{ rehearsal?: boolean; offer: { open: boolean; v: number }; slide?: SlideState }>(`/api/state?slug=${w.slug}`)
       .then((r) => {
+        setIncludePractice(r.rehearsal === true);
         if (r.offer) setOffer(r.offer);
         if (r.slide && r.slide.v > slideRef.current.v) {
           slideRef.current = r.slide;
@@ -477,10 +479,10 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
           </p>
           <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums"
             title={includePractice ? `在线学员 ${count} · 虚拟同学 ${BOT_NAMES.length}` : "在线学员"}>
-            👀 {includePractice ? classroomSize(count) : count}
+            {includePractice ? "彩排 · 模拟 " + classroomSize(count + 1) : "👀 " + count}
           </span>
           {includePractice && (
-            <button type="button" onClick={clearPracticeCount}
+            <button type="button" disabled={clearing} onClick={clearPracticeCount}
               className="shrink-0 rounded-lg bg-white/15 px-2.5 py-2 text-xs font-semibold hover:bg-white/25">
               清除假人数
             </button>
