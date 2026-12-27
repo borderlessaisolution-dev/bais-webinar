@@ -82,6 +82,25 @@ test("all ten 30s rounds: one direct answer per quiz and no automated polling", 
     assert.equal(st.activity.correct_index, undefined);
   }
 });
+test("Day 2 polls and quizzes keep their order, scoring and teacher notes", async () => {
+  const day2 = activities.filter(a => a.day === "day2");
+  assert.deepEqual(day2.map(a => [a.sort, a.type, a.correct_index, a.options.length]), [
+    [201,"poll",null,2], [202,"quiz",1,2], [203,"quiz",1,2], [204,"poll",null,3], [205,"quiz",1,3],
+  ]);
+  for (const a of day2) {
+    const st = await start(a);
+    assert.equal(st.explanation ?? null, null);
+    assert.equal(st.activity.correct_index, undefined);
+    const result = await (await submit(st, 1, "day2-check")).json();
+    assert.equal(result.correct, a.type === "poll" ? null : true);
+    const { state } = await command(a.type === "poll" ? "close" : "reveal");
+    assert.equal(state.explanation, a.explanation);
+    if (a.type === "quiz") assert.equal(state.correctIndex, 1);
+    else assert.equal(result.points, 0);
+  }
+  await command("reset");
+});
+
 test("open rounds use only the first answer sentence and never prompt the class", async () => {
   const st = await start(open);
   assert.equal(discussionLine(st, open), "这是测试用的参考答案。");
