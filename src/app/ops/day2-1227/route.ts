@@ -7,12 +7,12 @@ const slug = "lansidai";
 const target = sampleActivities(slug).filter(a => a.day === "day2");
 const allowed = () => process.env.VERCEL_ENV === "production" &&
   Date.now() > Date.parse("2026-12-27T18:15:00+08:00") && Date.now() < Date.parse("2026-12-27T19:15:00+08:00");
-const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
+const headers = { "Cache-Control": "no-store", "Referrer-Policy": "same-origin" };
 
 export async function GET(request: Request) {
   if (!allowed() || !request.url) return new Response(null,{status:404});
   return new Response(`<!doctype html><meta charset="utf-8"><title>蓝丝带 DAY 2</title>
-    <h1>蓝丝带 DAY 2 · 更新五题并回读</h1>
+    <h1>蓝丝带 DAY 2 · 更新五题并回读 · 核对版</h1>
     <form method="post"><input aria-label="单次操作码" type="password" name="code" required autocomplete="off">
     <button>更新 DAY 2 题库</button></form>`,
     {headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
@@ -28,9 +28,9 @@ function matches(rows:Activity[]) {
 }
 
 export async function POST(request: Request) {
-  if (!allowed() || request.headers.get("origin") !== new URL(request.url).origin) return new Response(null,{status:403});
+  if (!allowed() || request.headers.get("origin") !== "https://bais-webinar.vercel.app") return Response.json({error:"request did not pass validation"},{status:403});
   const code = String((await request.formData()).get("code") ?? "");
-  if (createHash("sha256").update(code).digest("hex") !== "c9da0fbfd5b685643bf4c82ebfc2b5f6c52df0012848c4555ebf705f5273318c") return new Response(null,{status:403});
+  if (createHash("sha256").update(code).digest("hex") !== "c9da0fbfd5b685643bf4c82ebfc2b5f6c52df0012848c4555ebf705f5273318c") return Response.json({error:"request did not pass validation"},{status:403});
   const sql = db();
   const report = (result:unknown) => Response.json(result,{headers});
   if (!sql) return report({error:"database unavailable"});
