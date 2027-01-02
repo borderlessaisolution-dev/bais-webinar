@@ -9,6 +9,7 @@ import {
   useRoomContext,
 } from "@livekit/components-react";
 import { OnlineViewers, useOnlineStudents } from "./OnlineViewers";
+import { RecordButton } from "./Recorder";
 import { BOT_NAMES, QuietRound, botMessage, isQuestion, roundKey } from "@/lib/qa";
 import { ConnectionState, DisconnectReason, RoomEvent } from "livekit-client";
 import { currentDayKey, scheduleStatus, slideUrl, type Content, type Deck, type WebinarConfig } from "@/lib/config";
@@ -461,13 +462,22 @@ function HostRoom({ w, c, hostKey }: { w: WebinarConfig; c: Content; hostKey: st
     <div className="flex min-h-dvh flex-col bg-slate-100 lg:h-dvh">
       {/* 顶部 */}
       <header className="flex flex-col gap-2 bg-ink px-3 py-2 text-white lg:flex-row lg:items-center">
-        <div className="flex min-w-0 items-center gap-2 lg:flex-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 lg:flex-1 lg:flex-nowrap">
           <p className="min-w-0 flex-1 truncate font-semibold">
             🎙 {w.cohort}
             {nowMs !== null && scheduleStatus(c.days, nowMs).phase === "live" && (
               <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-bold">● 直播时间</span>
             )}
           </p>
+          <div className="flex shrink-0 items-center gap-1">
+            <RecordButton
+              w={w}
+              hostKey={hostKey}
+              day={day}
+              dayLabel={dayInfo ? `${dayInfo.label} ${dayInfo.theme}` : w.cohort}
+              slideSrc={slideSrc}
+            />
+          </div>
           <OnlineViewers students={students} connected={connected} includePractice={includePractice} />
           {includePractice && (
             <button type="button" onClick={clearPracticeCount}

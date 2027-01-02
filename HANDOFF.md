@@ -59,13 +59,15 @@ src/app/w/[slug]/      报名页（海报、倒数、表单、成功页、Pixel�
 src/app/live/[slug]/   学员直播教室（Classroom.tsx：投影片同步、全屏 + 弹幕 + 左下聊天）
 src/app/host/[slug]/   老师控制台（Host.tsx：🎬 直播 = 一人操作台：镜头、投影片翻页、出题；另有题库 / 报名 / 名单 / 页面）
 public/slides/lansidai/day1|day2/NN.webp  两晚的 PPT（各 17 张，1600×900），在 config.ts 的 decks 设定
+src/app/host/[slug]/Recorder.tsx  直播录影：合成投影片 + 老师镜头 + 声音（canvas + MediaRecorder），每 4 秒一段边录边上传，每 30 分钟存一个档
+src/lib/recording.ts / src/app/api/host/recording/**  Google Drive：一次性授权（refresh token 存 app_settings）、每场 webinar 一个文件夹、4MB 分段接力上传（resumable）
 src/app/api/host/slide/route.ts  老师换投影片 → 存 live_state.slide + 服务器推给全部学员
 src/app/admin/[slug]/  独立报名名单页
 src/components/live.tsx         Stage、浮动表情、聊天、计时圈、结果条、排行榜、讲解框
 src/components/Registrations.tsx 名单（统计、筛选、搜索、CSV、wa.me 链接）
 src/app/api/host/state/route.ts  老师开题 / 公布答案 / 关闭 → 更新 live_state 并广播
 src/app/api/answer/route.ts      学员作答（只接受 poll / quiz）
-supabase/*.sql          数据库 schema：schema.sql → 002 → 003 → 004 → 005（全部已在正式库跑过）
+supabase/*.sql          数据库 schema：schema.sql → 002 → … → 006（全部已在正式库跑过；006 = 录影）
 docs/whatsapp-community-templates.md  WhatsApp 群公告模板（两晚）
 ```
 
